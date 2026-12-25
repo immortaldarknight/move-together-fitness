@@ -92,7 +92,7 @@ Normalize each available daily activity metric against its target, allowing up t
 - `s_cal = min(1.2, active_kcal / 600)`
 - `s_dist = min(1.2, distance_km / 8.0)`
 
-Use the component table weights: Steps 40%, Active Calories 35%, and Distance 15%. The remaining 10% of the scale is represented by a separate bounded weight-trend modifier of up to ±100 points:
+Use the component table weights: Steps 40%, Active Calories 35%, and Distance 15%. The activity base is capped at 900 points, leaving room for a separate weight-trend modifier of up to ±100 points:
 
 `Base = clamp(1000 * (0.40*s_steps + 0.35*s_cal + 0.15*s_dist), 0, 900)`
 
