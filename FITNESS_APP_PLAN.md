@@ -156,7 +156,7 @@ Create or use a GitHub repository for the competition submission. Commit the app
 1. iOS, Android, or both for the hackathon demo?
 2. Which app framework or starter project will we use?
 3. Which activity types should launch in the first version?
-4. Should the scoring weights follow the detailed 45/35/20 equation?
+4. Should the source's zero-activity decay be 0.75 or the gentler 0.9?
 5. Which health metrics should users be able to share with friends, and should any require extra confirmation?
 6. Which languages should the first Sarvam-powered flow support?
 
