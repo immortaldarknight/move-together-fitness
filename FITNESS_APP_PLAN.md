@@ -16,7 +16,9 @@ Build a mobile fitness app with four main tabs: **Home**, **Friends**, **Activit
 - Tapping active calories, distance, or sleep opens the same kind of weekly detail view as Steps, with max, min, mean, change, and a comparison mood when HealthKit history is available.
 - The Activity tab now has a monthly completion count, activity picker, foreground session timer with pause/stop, animated walking/movement and meditation breathing views, persistent local history, and a month calendar that marks each logged activity with its icon.
 - Walking, jogging, and running track steps; location is requested only for outdoor distance/speed. Routes are not saved. Cycling uses location distance/speed.
-- The package registry could not be reached from this environment, so Expo dependencies have not been installed and the app has not been launched on the iPhone.
+- Expo dependencies are installed, and the app has been launched in Expo Go on the user's iPhone. Expo Go supports the current sensor-based steps preview, but not the native HealthKit module; HealthKit testing needs an iOS development build.
+- The Stat Points calculation helper exists. The current Home flow supplies a zero weight modifier and no previous score, so the weight-trend calculation and smoothed multi-day score history are not wired into the app yet.
+- The Friends comparison experience, friend accounts, and cloud-synced score history are planned but not implemented. Activity history currently stays on the device.
 
 ## Design system and responsive layout
 
@@ -79,13 +81,15 @@ Let a user select an activity, start a timer, pause/resume if supported, and fin
 
 ### 5. Implement and validate Stat Points
 
-Normalize daily activity metrics with the screenshot targets and caps:
+Stat Points are the product's main progress measure and the basis for the planned friendly competition between friends. A daily score ranges from 0 to 1,000. The activity portion rewards consistent movement across three inputs, while a bounded weight-trend modifier can reflect a user's own goal without treating body size as a penalty.
+
+Normalize each available daily activity metric against its target, allowing up to 120% credit:
 
 - `s_steps = min(1.2, steps / 10000)`
 - `s_cal = min(1.2, active_kcal / 600)`
 - `s_dist = min(1.2, distance_km / 8.0)`
 
-Use the component table weights for the activity score: Steps 40%, Active Calories 35%, and Distance 15%. These sum to 90% of the 1,000-point scale, leaving room for a separate weight trend modifier of up to ±100 points:
+Use the component table weights: Steps 40%, Active Calories 35%, and Distance 15%. The remaining 10% of the scale is represented by a separate bounded weight-trend modifier of up to ±100 points:
 
 `Base = clamp(1000 * (0.40*s_steps + 0.35*s_cal + 0.15*s_dist), 0, 900)`
 
@@ -97,15 +101,19 @@ Then apply the bounded weight trend modifier from -100 to +100:
 - No goal: modifier is 0.
 - Height and weight calibrate calorie/distance expectations; they must not impose a raw penalty for body size.
 
-Compute `RawDayScore = clamp(Base + modifier, 0, 1000)`. Smooth the displayed score using the screenshot formula:
+Compute `RawDayScore = clamp(Base + modifier, 0, 1000)`. Smooth the displayed score using the provided formula:
 
 `StatPoints_t = clamp(round(0.7*StatPoints_(t-1) + 0.3*RawDayScore_t), 0, 1000)`
 
-For a zero-activity day, the screenshot suggests a prior-score decay of 0.75 (or 0.9 for a gentler rest-day policy). Treat a missing/inaccessible data day differently from a confirmed zero-activity day; do not penalize data the app could not read.
+For example, 8,000 steps, 300 active calories, and 4 km normalize to 0.8, 0.5, and 0.5. With no weight modifier, the base/raw score is `1000 * (0.40*0.8 + 0.35*0.5 + 0.15*0.5) = 570`. If the previous displayed score was 500, the smoothed score is `round(0.70*500 + 0.30*570) = 521`.
 
-**Formula source mismatch:** the screenshot's component table says Steps 40%, Active Calories 35%, and Distance 15%, with a separate weight trend modifier of ±10% (±100 points). The later Step B equation instead says 45%, 35%, and 20%, and then also applies the ±100 modifier. The intended rule for this build is the table interpretation: 40/35/15 activity points plus the bounded weight modifier. Show that formula consistently in UI/help text.
+For a zero-activity day, the source material offers either a previous-score decay of 0.75 or a gentler 0.9. This policy remains undecided and should be validated with users before implementation. Treat a missing/inaccessible data day differently from a confirmed zero-activity day; do not penalize data the app could not read.
 
-**Deliverable:** a deterministic scoring function with examples, caps, missing-data handling, and tests against hand-calculated cases.
+**Formula source mismatch:** the screenshot's component table says Steps 40%, Active Calories 35%, and Distance 15%, with a separate weight trend modifier of ±10% (±100 points). The later Step B equation instead says 45%, 35%, and 20%, and then also applies the ±100 modifier. This plan and the current code follow the table interpretation: 40/35/15 activity points plus the bounded weight modifier. Keep that formula consistent in UI/help text.
+
+**Current implementation gap:** `calculateStatPoints` applies the activity weights, caps, supplied modifier, and optional previous-score smoothing. The Home integration currently supplies modifier `0` and `previous = null`; it therefore does not yet calculate the weight trend or preserve/smooth score history. Friend comparisons and consent-based sharing are planned for the Friends stage and are not implemented.
+
+**Deliverable:** a deterministic scoring function with examples, caps, missing-data handling, and tests against hand-calculated cases; then connect persisted daily scores and opt-in friend comparisons.
 
 ### 6. Build Home and progress views
 
@@ -149,7 +157,7 @@ Create or use a GitHub repository for the competition submission. Commit the app
 1. iOS, Android, or both for the hackathon demo?
 2. Which app framework or starter project will we use?
 3. Which activity types should launch in the first version?
-4. Should the scoring weights follow the detailed 45/35/20 equation?
+4. Should the source's zero-activity decay be 0.75 or the gentler 0.9?
 5. Which health metrics should users be able to share with friends, and should any require extra confirmation?
 6. Which languages should the first Sarvam-powered flow support?
 
