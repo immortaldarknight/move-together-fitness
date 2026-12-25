@@ -10,6 +10,7 @@ import { useReducedMotion } from './useReducedMotion';
 import BottomTabBar, { type BottomTab } from './BottomTabBar';
 import { ACTIVITY_OPTIONS } from './activityHistory';
 import type { ActivityRecord, ActivityType } from './activityHistory';
+import { useAppTheme } from './AppTheme';
 
 type ActivityScreenProps = {
   history: ActivityRecord[];
@@ -34,6 +35,7 @@ function distanceBetween(a: Location.LocationObjectCoords, b: Location.LocationO
 }
 
 export default function ActivityScreen({ history, onSave, activeTab, onTabPress }: ActivityScreenProps) {
+  const { isDark } = useAppTheme();
   const { width: screenWidth } = useWindowDimensions();
   const wideLayout = screenWidth >= 760;
   const reduceMotion = useReducedMotion();
@@ -216,34 +218,34 @@ export default function ActivityScreen({ history, onSave, activeTab, onTabPress 
     const isMeditation = selected.type === 'meditating';
     const translateX = walking.interpolate({ inputRange: [0, 8], outputRange: [-4, 4] });
     return (
-    <SafeAreaView style={activityStyles.safe}>
-        <StatusBar barStyle="dark-content" />
+    <SafeAreaView style={[activityStyles.safe, isDark && activityStyles.safeDark]}>
+        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
         <View style={activityStyles.session}>
           <Ionicons name={activityGlyph[selected.type]} size={42} color="#315D46" />
-          <Text style={activityStyles.sessionTitle}>{selected.label}</Text>
+          <Text style={[activityStyles.sessionTitle, isDark && activityStyles.textDark]}>{selected.label}</Text>
           <Text style={activityStyles.timer}>{formatTime(seconds)}</Text>
           {isMeditation ? (
             <View style={activityStyles.breathWrap}>
               <Animated.View style={[activityStyles.breathCircle, { transform: [{ scale: breathing }] }]} />
               <Text style={activityStyles.breathText}>{paused ? 'Paused' : phase}</Text>
-              <Text style={activityStyles.breathHint}>Breathe in and out slowly</Text>
+              <Text style={[activityStyles.breathHint, isDark && activityStyles.secondaryDark]}>Breathe in and out slowly</Text>
             </View>
           ) : selected.tracksMovement || selected.needsLocation ? (
             <View style={activityStyles.walkWrap}>
               <Animated.View style={{ transform: [{ translateX }, { translateY: walking }] }}><Ionicons name={activityGlyph[selected.type]} size={58} color="#315D46" /></Animated.View>
-              <Text style={activityStyles.walkHint}>{paused ? 'Paused' : selected.needsLocation && !locationAccess ? 'Allow location for distance and speed' : 'Keep moving at your own pace'}</Text>
+              <Text style={[activityStyles.walkHint, isDark && activityStyles.secondaryDark]}>{paused ? 'Paused' : selected.needsLocation && !locationAccess ? 'Allow location for distance and speed' : 'Keep moving at your own pace'}</Text>
             </View>
           ) : (
             <View style={activityStyles.walkWrap}><Text style={activityStyles.walkIcon}>{selected.icon}</Text><Text style={activityStyles.walkHint}>{paused ? 'Paused' : 'Take your time and focus on the activity'}</Text></View>
           )}
-          {(selected.tracksMovement || selected.needsLocation) && <View style={activityStyles.liveStats}>
+          {(selected.tracksMovement || selected.needsLocation) && <View style={[activityStyles.liveStats, isDark && activityStyles.surfaceDark]}>
             {selected.tracksMovement && <View style={activityStyles.liveStat}><Text style={activityStyles.liveLabel}>STEPS</Text><Text style={activityStyles.liveValue}>{stepAccess ? steps.toLocaleString() : '—'}</Text></View>}
             <View style={activityStyles.liveStat}><Text style={activityStyles.liveLabel}>DISTANCE</Text><Text style={activityStyles.liveValue}>{locationAccess ? distanceKm.toFixed(2) : '—'}<Text style={activityStyles.liveUnit}> km</Text></Text></View>
             <View style={activityStyles.liveStat}><Text style={activityStyles.liveLabel}>SPEED</Text><Text style={activityStyles.liveValue}>{locationAccess ? speedKmh.toFixed(1) : '—'}<Text style={activityStyles.liveUnit}> km/h</Text></Text></View>
           </View>}
           {selected.needsLocation && !locationAccess && <Text style={activityStyles.permissionHint}>Location permission is needed to measure distance and speed. The activity timer and step count still work without it.</Text>}
           <View style={activityStyles.controls}>
-            <MotionPressable style={activityStyles.pauseButton} onPress={togglePause}><Text style={activityStyles.pauseText}>{paused ? 'Resume' : 'Pause'}</Text></MotionPressable>
+            <MotionPressable style={[activityStyles.pauseButton, isDark && activityStyles.pauseButtonDark]} onPress={togglePause}><Text style={[activityStyles.pauseText, isDark && activityStyles.textDark]}>{paused ? 'Resume' : 'Pause'}</Text></MotionPressable>
             <MotionPressable style={activityStyles.stopButton} onPress={finish}><Text style={activityStyles.stopText}>Stop & save</Text></MotionPressable>
           </View>
         </View>
@@ -260,20 +262,20 @@ export default function ActivityScreen({ history, onSave, activeTab, onTabPress 
       ...(completedRecord.averageSpeedKmh === null ? [] : [{ label: 'Average speed', value: `${completedRecord.averageSpeedKmh.toFixed(1)} km/h`, icon: 'speedometer-outline' as const }]),
     ];
     return (
-      <SafeAreaView style={activityStyles.safe} edges={['top', 'left', 'right']}>
-        <StatusBar barStyle="dark-content" />
+      <SafeAreaView style={[activityStyles.safe, isDark && activityStyles.safeDark]} edges={['top', 'left', 'right']}>
+        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
         <ScrollView contentContainerStyle={[activityStyles.page, wideLayout && activityStyles.pageWide]}>
           <View style={activityStyles.summaryHeader}>
             <View style={activityStyles.summaryCheck}><Ionicons name="checkmark" size={25} color="#FFFFFF" /></View>
-            <Text style={activityStyles.summaryEyebrow}>SESSION SAVED</Text>
-            <Text style={activityStyles.summaryTitle}>{completedOption?.label ?? 'Activity'} complete</Text>
-            <Text style={activityStyles.summaryDate}>{new Date(completedRecord.startedAt).toLocaleString(undefined, { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</Text>
+            <Text style={[activityStyles.summaryEyebrow, isDark && activityStyles.secondaryDark]}>SESSION SAVED</Text>
+            <Text style={[activityStyles.summaryTitle, isDark && activityStyles.textDark]}>{completedOption?.label ?? 'Activity'} complete</Text>
+            <Text style={[activityStyles.summaryDate, isDark && activityStyles.secondaryDark]}>{new Date(completedRecord.startedAt).toLocaleString(undefined, { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</Text>
           </View>
           <View style={activityStyles.summaryGrid}>
-            {summaryStats.map((stat) => <View key={stat.label} style={activityStyles.summaryStat}>
+            {summaryStats.map((stat) => <View key={stat.label} style={[activityStyles.summaryStat, isDark && activityStyles.surfaceDark]}>
               <View style={activityStyles.summaryIcon}><Ionicons name={stat.icon} size={19} color="#315D46" /></View>
-              <Text style={activityStyles.summaryLabel}>{stat.label}</Text>
-              <Text style={activityStyles.summaryValue}>{stat.value}</Text>
+              <Text style={[activityStyles.summaryLabel, isDark && activityStyles.secondaryDark]}>{stat.label}</Text>
+              <Text style={[activityStyles.summaryValue, isDark && activityStyles.textDark]}>{stat.value}</Text>
             </View>)}
           </View>
           <MotionPressable style={activityStyles.summaryDone} onPress={() => setCompletedRecord(null)} accessibilityRole="button">
@@ -286,28 +288,28 @@ export default function ActivityScreen({ history, onSave, activeTab, onTabPress 
   }
 
   return (
-    <SafeAreaView style={activityStyles.safe} edges={['top', 'left', 'right']}>
-        <StatusBar barStyle="dark-content" />
+    <SafeAreaView style={[activityStyles.safe, isDark && activityStyles.safeDark]} edges={['top', 'left', 'right']}>
+        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <ScrollView contentContainerStyle={[activityStyles.page, wideLayout && activityStyles.pageWide]}>
-        <View style={activityStyles.header}><Text style={activityStyles.title}>Activity</Text><Text style={activityStyles.subtitle}>A walk, a run, or a few quiet minutes.</Text></View>
+        <View style={activityStyles.header}><Text style={[activityStyles.title, isDark && activityStyles.textDark]}>Activity</Text><Text style={[activityStyles.subtitle, isDark && activityStyles.secondaryDark]}>A walk, a run, or a few quiet minutes.</Text></View>
         <MotionPressable style={activityStyles.monthCard} onPress={() => setShowHistory((value) => !value)} accessibilityRole="button">
           <Text style={activityStyles.monthLabel}>ACTIVITIES THIS MONTH</Text>
           <Text style={activityStyles.monthCount}>{thisMonth.length}</Text>
           <Text style={activityStyles.monthCaption}>{showHistory ? 'Tap to hide history' : 'Tap to view this month’s history'}</Text>
         </MotionPressable>
-        <Text style={activityStyles.sectionTitle}>Choose an activity</Text>
+        <Text style={[activityStyles.sectionTitle, isDark && activityStyles.textDark]}>Choose an activity</Text>
         <View style={[activityStyles.options, wideLayout && activityStyles.optionsWide]}>
-          {ACTIVITY_OPTIONS.map((option) => <MotionPressable key={option.type} style={[activityStyles.option, wideLayout && activityStyles.optionWide]} onPress={() => confirmStart(option.type)} accessibilityRole="button" accessibilityLabel={`Choose ${option.label}`}>
-            <View style={activityStyles.optionIconWrap}><Ionicons name={activityGlyph[option.type]} size={22} color="#315D46" /></View><Text style={activityStyles.optionLabel}>{option.label}</Text><Ionicons name="chevron-forward" size={18} color="#718077" />
+          {ACTIVITY_OPTIONS.map((option) => <MotionPressable key={option.type} style={[activityStyles.option, isDark && activityStyles.surfaceDark, wideLayout && activityStyles.optionWide]} onPress={() => confirmStart(option.type)} accessibilityRole="button" accessibilityLabel={`Choose ${option.label}`}>
+            <View style={activityStyles.optionIconWrap}><Ionicons name={activityGlyph[option.type]} size={22} color="#315D46" /></View><Text style={[activityStyles.optionLabel, isDark && activityStyles.textDark]}>{option.label}</Text><Ionicons name="chevron-forward" size={18} color="#718077" />
           </MotionPressable>)}
         </View>
         {showHistory && <>
-        <View style={activityStyles.historyHeader}><Text style={activityStyles.sectionTitle}>This month’s history</Text><Text style={activityStyles.historyCount}>{thisMonth.length}</Text></View>
-        {thisMonth.length === 0 ? <Text style={activityStyles.empty}>Your completed activities will appear here.</Text> : thisMonth.map((item) => {
+        <View style={activityStyles.historyHeader}><Text style={[activityStyles.sectionTitle, isDark && activityStyles.textDark]}>This month’s history</Text><Text style={activityStyles.historyCount}>{thisMonth.length}</Text></View>
+        {thisMonth.length === 0 ? <Text style={[activityStyles.empty, isDark && activityStyles.surfaceDark, isDark && activityStyles.secondaryDark]}>Your completed activities will appear here.</Text> : thisMonth.map((item) => {
           const option = ACTIVITY_OPTIONS.find((entry) => entry.type === item.type);
-          return <View key={item.id} style={activityStyles.historyItem}>
+          return <View key={item.id} style={[activityStyles.historyItem, isDark && activityStyles.surfaceDark]}>
             <View style={activityStyles.historyGlyph}><Ionicons name={activityGlyph[item.type]} size={20} color="#315D46" /></View>
-            <View style={activityStyles.historyCopy}><Text style={activityStyles.historyName}>{option?.label ?? item.type}</Text><Text style={activityStyles.historyDate}>{new Date(item.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · {formatTime(item.durationSeconds)}</Text></View>
+            <View style={activityStyles.historyCopy}><Text style={[activityStyles.historyName, isDark && activityStyles.textDark]}>{option?.label ?? item.type}</Text><Text style={[activityStyles.historyDate, isDark && activityStyles.secondaryDark]}>{new Date(item.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · {formatTime(item.durationSeconds)}</Text></View>
             {item.distanceKm !== null && <Text style={activityStyles.historyDistance}>{item.distanceKm.toFixed(2)} km</Text>}
           </View>;
         })}
@@ -320,6 +322,7 @@ export default function ActivityScreen({ history, onSave, activeTab, onTabPress 
 
 const activityStyles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#F2F5F2' },
+  safeDark: { backgroundColor: '#182720' }, surfaceDark: { backgroundColor: '#263930', borderColor: '#344B3C' }, textDark: { color: '#EFF6F0' }, secondaryDark: { color: '#B7C6BA' }, pauseButtonDark: { backgroundColor: '#34473A' },
   page: { padding: 22, paddingBottom: 112 },
   pageWide: { width: '100%', maxWidth: 900, alignSelf: 'center' },
   header: { marginTop: 12, marginBottom: 20 },

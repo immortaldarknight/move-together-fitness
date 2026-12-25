@@ -19,6 +19,9 @@ Build a mobile fitness app with four main tabs: **Home**, **Friends**, **Activit
 - Expo dependencies are installed, and the app has been launched in Expo Go on the user's iPhone. Expo Go supports the current sensor-based steps preview, but not the native HealthKit module; HealthKit testing needs an iOS development build.
 - The Stat Points calculation helper exists. The current Home flow supplies a zero weight modifier and no previous score, so the weight-trend calculation and smoothed multi-day score history are not wired into the app yet.
 - The Friends comparison experience, friend accounts, and cloud-synced score history are planned but not implemented. Activity history currently stays on the device.
+- The Home screen now opens a Sarvam-105B fitness coach for Stat Points guidance and general gym schedules. Sending today's Stat Points, steps, active calories, and distance is optional and controlled in the chat screen; weight, sleep, and heart rate are excluded.
+- Profile is now a working Supabase integration in code: email code or magic-link sign-in plus Google OAuth, persisted login session, editable name/bio/interests/social links, profile photo upload, and a generated unique public code. The user has created the Supabase project, run `supabase/schema.sql`, and added the mobile publishable key and URL to the local `mobile/.env`; Google provider setup is required before Google sign-in. Email return links use the app callback and exchange the PKCE code for a session.
+- The semicircle Stat Points gauge is shared between Home and Profile. Its overlay now uses the exact arc length and the score sits below the arc. The chat screen hides the bottom tab bar. Dark appearance is saved locally and applied across Home, Activity, Profile, detail screens, and chat; users can switch it off from Profile settings.
 
 ## Design system and responsive layout
 

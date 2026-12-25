@@ -1,4 +1,5 @@
 .env
+mobile/.env
 .packages/
 mobile/node_modules/
 mobile/.expo/

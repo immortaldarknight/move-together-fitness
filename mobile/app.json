@@ -2,6 +2,7 @@
   "expo": {
     "name": "Move Together",
     "slug": "move-together",
+    "scheme": "movetogether",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
@@ -23,7 +24,8 @@
         {
           "locationWhenInUsePermission": "Move Together uses your location during a workout to measure distance and speed. Your route is not saved."
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "ios": {
       "supportsTablet": true,
