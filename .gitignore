@@ -1,0 +1,6 @@
+.env
+.packages/
+mobile/node_modules/
+mobile/.expo/
+mobile/.npm-cache/
+

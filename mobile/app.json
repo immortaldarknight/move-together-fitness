@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Move Together",
+    "slug": "move-together",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Allow Move Together to read step counts for your daily activity score."
+        }
+      ],
+      [
+        "@kingstinct/react-native-healthkit",
+        {
+          "NSHealthShareUsageDescription": "Move Together reads activity, sleep, and body measurements to show your fitness stats."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Move Together uses your location during a workout to measure distance and speed. Your route is not saved."
+        }
+      ]
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.codex.movetogether"
+    }
+  }
+}
