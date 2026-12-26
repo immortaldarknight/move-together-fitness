@@ -39,6 +39,11 @@ before insert or update on public.profiles
 for each row execute function public.make_public_code();
 
 alter table public.profiles enable row level security;
+-- The Data API needs grants as well as the ownership policies below.
+grant select, insert (id, name),
+  update (name, bio, avatar_url, instagram_url, x_url, interests, stat_points)
+  on public.profiles to authenticated;
+
 drop policy if exists "Profiles are visible to everyone" on public.profiles;
 create policy "Profiles are visible to everyone" on public.profiles
 for select using (true);
@@ -64,3 +69,20 @@ drop policy if exists "Users update their own profile photo" on storage.objects;
 create policy "Users update their own profile photo" on storage.objects
 for update to authenticated using (bucket_id = 'profile-photos' and (storage.foldername(name))[1] = auth.uid()::text)
 with check (bucket_id = 'profile-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- Workouts are private, separate from the searchable profile.
+create table if not exists public.workouts (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  id text not null,
+  activity jsonb not null check (jsonb_typeof(activity) = 'object' and activity ? 'id' and activity->>'id' = id),
+  primary key (user_id, id)
+);
+alter table public.workouts enable row level security;
+revoke all on public.workouts from anon, authenticated, public;
+grant select, insert on public.workouts to authenticated;
+drop policy if exists "Read own workouts" on public.workouts;
+create policy "Read own workouts" on public.workouts
+  for select to authenticated using ((select auth.uid()) = user_id);
+drop policy if exists "Save own workouts" on public.workouts;
+create policy "Save own workouts" on public.workouts
+  for insert to authenticated with check ((select auth.uid()) = user_id);

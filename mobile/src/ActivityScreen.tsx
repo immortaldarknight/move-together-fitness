@@ -1,18 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Animated, ScrollView, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Alert, BackHandler, Modal, ScrollView, SectionList, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Pedometer } from 'expo-sensors';
 import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { MotionPressable } from './MotionPressable';
-import { useReducedMotion } from './useReducedMotion';
 import BottomTabBar, { type BottomTab } from './BottomTabBar';
 import { ACTIVITY_OPTIONS } from './activityHistory';
-import type { ActivityRecord, ActivityType } from './activityHistory';
-import { useAppTheme } from './AppTheme';
+import type { ActivityRecord, ActivityType, RoutePoint } from './activityHistory';
+import WorkoutMotion from './WorkoutMotion';
+import { RouteMap, RouteThumbnail } from './RouteMap';
+import { darkColors, darkStyles, metricShadows, useAppTheme } from './AppTheme';
 
 type ActivityScreenProps = {
+  today: Date;
   history: ActivityRecord[];
   onSave: (record: ActivityRecord) => void;
   activeTab: BottomTab;
@@ -21,12 +23,28 @@ type ActivityScreenProps = {
 
 const pad = (value: number) => String(value).padStart(2, '0');
 const formatTime = (seconds: number) => `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor((seconds % 3600) / 60))}:${pad(seconds % 60)}`;
-const activityGlyph: Record<ActivityType, keyof typeof Ionicons.glyphMap> = {
-  walking: 'walk-outline', jogging: 'walk-outline', running: 'walk-outline', cycling: 'bicycle-outline',
-  yoga: 'body-outline', strength: 'barbell-outline', meditating: 'leaf-outline',
-};
+const groups: { title: string; types: ActivityType[] }[] = [
+  { title: 'Cardio', types: ['walking', 'jogging', 'running', 'cycling'] },
+  { title: 'Strength & recovery', types: ['strength', 'yoga', 'meditating'] },
+];
+
+function activityLabel(type: ActivityType) {
+  return ACTIVITY_OPTIONS.find(option => option.type === type)?.label ?? type;
+}
+
+function ActivityIcon({ type }: { type: ActivityType }) {
+  const { isDark } = useAppTheme();
+  const cardio = groups[0].types.includes(type);
+  return (
+    <View style={[activityStyles.icon, !cardio && activityStyles.recoveryIcon, isDark && (cardio ? activityStyles.insetDark : activityStyles.recoveryIconDark)]}>
+      <MaterialCommunityIcons name={ACTIVITY_OPTIONS.find(option => option.type === type)!.icon} size={25}
+        color={cardio ? (isDark ? darkColors.accent : '#256346') : (isDark ? '#D6C9FF' : '#67528F')} />
+    </View>
+  );
+}
+
 const toRadians = (value: number) => (value * Math.PI) / 180;
-function distanceBetween(a: Location.LocationObjectCoords, b: Location.LocationObjectCoords) {
+function distanceBetween(a: RoutePoint, b: RoutePoint) {
   const earthRadiusKm = 6371;
   const lat = toRadians(b.latitude - a.latitude);
   const lon = toRadians(b.longitude - a.longitude);
@@ -34,11 +52,8 @@ function distanceBetween(a: Location.LocationObjectCoords, b: Location.LocationO
   return 2 * earthRadiusKm * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
 }
 
-export default function ActivityScreen({ history, onSave, activeTab, onTabPress }: ActivityScreenProps) {
+export default function ActivityScreen({ history, today, onSave, activeTab, onTabPress }: ActivityScreenProps) {
   const { isDark } = useAppTheme();
-  const { width: screenWidth } = useWindowDimensions();
-  const wideLayout = screenWidth >= 760;
-  const reduceMotion = useReducedMotion();
   const [selected, setSelected] = useState<(typeof ACTIVITY_OPTIONS)[number] | null>(null);
   const [seconds, setSeconds] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -47,21 +62,21 @@ export default function ActivityScreen({ history, onSave, activeTab, onTabPress 
   const [speedKmh, setSpeedKmh] = useState(0);
   const [stepAccess, setStepAccess] = useState(false);
   const [locationAccess, setLocationAccess] = useState(false);
-  const [phase, setPhase] = useState<'Inhale' | 'Exhale'>('Inhale');
   const [showHistory, setShowHistory] = useState(false);
   const [completedRecord, setCompletedRecord] = useState<ActivityRecord | null>(null);
   const stepBase = useRef(0);
-  const distanceBase = useRef(0);
+  const route = useRef<RoutePoint[][]>([]);
   const sessionStartedAt = useRef<number | null>(null);
-  const lastCoordinate = useRef<Location.LocationObjectCoords | null>(null);
-  const breathing = useRef(new Animated.Value(1)).current;
-  const walking = useRef(new Animated.Value(0)).current;
 
-  const now = new Date();
-  const thisMonth = history.filter((item) => {
-    const date = new Date(item.startedAt);
-    return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth();
-  });
+  useEffect(() => {
+    if (!showHistory && !completedRecord) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (completedRecord) setCompletedRecord(null);
+      else setShowHistory(false);
+      return true;
+    });
+    return () => back.remove();
+  }, [showHistory, completedRecord]);
 
   useEffect(() => {
     if (!selected) return;
@@ -86,71 +101,54 @@ export default function ActivityScreen({ history, onSave, activeTab, onTabPress 
   }, [selected?.type]);
 
   useEffect(() => {
-    if (!selected || paused) return;
-    let stepSubscription: ReturnType<typeof Pedometer.watchStepCount> | null = null;
+    if (!selected?.tracksMovement || paused || !stepAccess) return;
+    const subscription = Pedometer.watchStepCount(result => setSteps(stepBase.current + result.steps));
+    return () => subscription.remove();
+  }, [selected, paused, stepAccess]);
+
+  useEffect(() => {
+    if (!selected?.needsLocation || paused || !locationAccess) return;
     let locationSubscription: Location.LocationSubscription | null = null;
     let cancelled = false;
-    let segmentDistance = 0;
+    const startedAt = Date.now();
+    let lastFix = 0;
+    let segment: RoutePoint[] = [];
 
-    if (selected.tracksMovement && stepAccess) {
-      stepSubscription = Pedometer.watchStepCount((result) => setSteps(stepBase.current + result.steps));
-    }
-    if (selected.needsLocation && locationAccess) {
-      lastCoordinate.current = null;
-      Location.watchPositionAsync({ accuracy: Location.Accuracy.Balanced, timeInterval: 1000, distanceInterval: 3 }, (position) => {
-        const previous = lastCoordinate.current;
-        if (previous && position.coords.accuracy !== null && position.coords.accuracy < 50) {
-          const segment = distanceBetween(previous, position.coords);
-          if (segment < 0.2) {
-            segmentDistance += segment;
-            setDistanceKm(distanceBase.current + segmentDistance);
-          }
-        }
-        lastCoordinate.current = position.coords;
-        if (position.coords.speed !== null && position.coords.speed >= 0) setSpeedKmh(position.coords.speed * 3.6);
-      }).then((subscription) => {
-        if (cancelled) subscription.remove();
-        else locationSubscription = subscription;
-      }).catch(() => {});
-    }
+    Location.watchPositionAsync({
+      accuracy: Location.Accuracy.High, timeInterval: 1000, distanceInterval: 3,
+    }, ({ coords, timestamp }) => {
+      if (cancelled || timestamp < startedAt || timestamp <= lastFix) return;
+      const { latitude, longitude, accuracy, speed } = coords;
+      if (accuracy == null || accuracy < 0 || accuracy > 35 ||
+          !Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+          Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return;
+
+      if (speed != null && speed >= 0) setSpeedKmh(speed * 3.6);
+      const point = { latitude, longitude };
+      const previous = segment[segment.length - 1];
+      const km = previous ? distanceBetween(previous, point) : 0;
+      // A new subscription after a pause, a lost fix or a GPS jump starts a separate line.
+      if (!previous || timestamp - lastFix > 30000 || km >= 0.2) {
+        segment = [point];
+      } else {
+        if (km < 0.003) return;
+        segment.push(point);
+        if (segment.length === 2) route.current.push(segment);
+        setDistanceKm(total => total + km);
+      }
+      lastFix = timestamp;
+    }).then(subscription => {
+      if (cancelled) subscription.remove();
+      else locationSubscription = subscription;
+    }).catch(() => {
+      if (!cancelled) setLocationAccess(false);
+    });
 
     return () => {
       cancelled = true;
-      stepSubscription?.remove();
       locationSubscription?.remove();
     };
-  }, [selected, paused, stepAccess, locationAccess]);
-
-  useEffect(() => {
-    if (selected?.type !== 'meditating' || paused) return;
-    setPhase('Inhale');
-    if (reduceMotion) {
-      breathing.setValue(1);
-      const phaseTimer = setInterval(() => setPhase((value) => value === 'Inhale' ? 'Exhale' : 'Inhale'), 4000);
-      return () => clearInterval(phaseTimer);
-    }
-    const animation = Animated.loop(Animated.sequence([
-      Animated.timing(breathing, { toValue: 1.35, duration: 4000, useNativeDriver: true }),
-      Animated.timing(breathing, { toValue: 1, duration: 4000, useNativeDriver: true }),
-    ]));
-    animation.start();
-    const phaseTimer = setInterval(() => setPhase((value) => value === 'Inhale' ? 'Exhale' : 'Inhale'), 4000);
-    return () => { animation.stop(); clearInterval(phaseTimer); breathing.setValue(1); };
-  }, [selected?.type, paused, reduceMotion]);
-
-  useEffect(() => {
-    if (!selected || selected.type === 'meditating' || paused) return;
-    if (reduceMotion) {
-      walking.setValue(0);
-      return;
-    }
-    const animation = Animated.loop(Animated.sequence([
-      Animated.timing(walking, { toValue: 8, duration: 420, useNativeDriver: true }),
-      Animated.timing(walking, { toValue: 0, duration: 420, useNativeDriver: true }),
-    ]));
-    animation.start();
-    return () => { animation.stop(); walking.setValue(0); };
-  }, [selected?.type, paused, reduceMotion]);
+  }, [selected, paused, locationAccess]);
 
   const start = (type: ActivityType) => {
     const option = ACTIVITY_OPTIONS.find((item) => item.type === type);
@@ -160,7 +158,7 @@ export default function ActivityScreen({ history, onSave, activeTab, onTabPress 
     setDistanceKm(0);
     setSpeedKmh(0);
     stepBase.current = 0;
-    distanceBase.current = 0;
+    route.current = [];
     setStepAccess(false);
     setLocationAccess(false);
     setPaused(false);
@@ -174,7 +172,9 @@ export default function ActivityScreen({ history, onSave, activeTab, onTabPress 
     if (!option) return;
     Alert.alert(
       `Start ${option.label.toLowerCase()}?`,
-      'The timer will begin after you confirm.',
+      option.needsLocation
+        ? 'With location access, saved routes sync privately to your account. Keep the app open while you move.'
+        : 'The timer will begin after you confirm.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Start', onPress: () => {
@@ -189,14 +189,37 @@ export default function ActivityScreen({ history, onSave, activeTab, onTabPress 
   const togglePause = () => {
     if (!paused) {
       stepBase.current = steps;
-      distanceBase.current = distanceKm;
-      lastCoordinate.current = null;
+      setSpeedKmh(0);
     }
     setPaused((value) => !value);
   };
 
   const finish = () => {
     if (!selected) return;
+    if (seconds < 60) {
+      // Keep decision time out of the workout, preserving any manual pause.
+      if (!paused) togglePause();
+      const keepSession = () => setPaused(paused);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+      Alert.alert(
+        'Activity too short to save',
+        'You need at least 1 minute of active time. If you stop now, this activity will be discarded.',
+        [
+          { text: paused ? 'Keep paused' : 'Continue', style: 'cancel', onPress: keepSession },
+          {
+            text: 'Discard activity',
+            style: 'destructive',
+            onPress: () => {
+              route.current = [];
+              setSelected(null);
+              setPaused(false);
+            },
+          },
+        ],
+        { cancelable: true, onDismiss: keepSession },
+      );
+      return;
+    }
     const record: ActivityRecord = {
       id: `${Date.now()}-${selected.type}`,
       type: selected.type,
@@ -204,163 +227,348 @@ export default function ActivityScreen({ history, onSave, activeTab, onTabPress 
       durationSeconds: seconds,
       steps: selected.tracksMovement && stepAccess ? steps : null,
       distanceKm: selected.needsLocation && locationAccess ? distanceKm : null,
-      averageSpeedKmh: selected.needsLocation && locationAccess && seconds > 0 ? distanceKm / (seconds / 3600) : null,
+      averageSpeedKmh: selected.needsLocation && locationAccess ? distanceKm / (seconds / 3600) : null,
+      route: route.current.length ? route.current.map(segment => segment.slice()) : undefined,
     };
+    route.current = [];
     onSave(record);
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     setSelected(null);
     setPaused(false);
-    setShowHistory(true);
     setCompletedRecord(record);
   };
 
   if (selected) {
-    const isMeditation = selected.type === 'meditating';
-    const translateX = walking.interpolate({ inputRange: [0, 8], outputRange: [-4, 4] });
     return (
-    <SafeAreaView style={[activityStyles.safe, isDark && activityStyles.safeDark]}>
+      <SafeAreaView style={[activityStyles.safe, isDark && activityStyles.safeDark]}>
         <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-        <View style={activityStyles.session}>
-          <Ionicons name={activityGlyph[selected.type]} size={42} color="#315D46" />
+        <ScrollView contentContainerStyle={activityStyles.session}>
           <Text style={[activityStyles.sessionTitle, isDark && activityStyles.textDark]}>{selected.label}</Text>
-          <Text style={activityStyles.timer}>{formatTime(seconds)}</Text>
-          {isMeditation ? (
-            <View style={activityStyles.breathWrap}>
-              <Animated.View style={[activityStyles.breathCircle, { transform: [{ scale: breathing }] }]} />
-              <Text style={activityStyles.breathText}>{paused ? 'Paused' : phase}</Text>
-              <Text style={[activityStyles.breathHint, isDark && activityStyles.secondaryDark]}>Breathe in and out slowly</Text>
-            </View>
-          ) : selected.tracksMovement || selected.needsLocation ? (
-            <View style={activityStyles.walkWrap}>
-              <Animated.View style={{ transform: [{ translateX }, { translateY: walking }] }}><Ionicons name={activityGlyph[selected.type]} size={58} color="#315D46" /></Animated.View>
-              <Text style={[activityStyles.walkHint, isDark && activityStyles.secondaryDark]}>{paused ? 'Paused' : selected.needsLocation && !locationAccess ? 'Allow location for distance and speed' : 'Keep moving at your own pace'}</Text>
-            </View>
-          ) : (
-            <View style={activityStyles.walkWrap}><Text style={activityStyles.walkIcon}>{selected.icon}</Text><Text style={activityStyles.walkHint}>{paused ? 'Paused' : 'Take your time and focus on the activity'}</Text></View>
-          )}
-          {(selected.tracksMovement || selected.needsLocation) && <View style={[activityStyles.liveStats, isDark && activityStyles.surfaceDark]}>
-            {selected.tracksMovement && <View style={activityStyles.liveStat}><Text style={activityStyles.liveLabel}>STEPS</Text><Text style={activityStyles.liveValue}>{stepAccess ? steps.toLocaleString() : '—'}</Text></View>}
-            <View style={activityStyles.liveStat}><Text style={activityStyles.liveLabel}>DISTANCE</Text><Text style={activityStyles.liveValue}>{locationAccess ? distanceKm.toFixed(2) : '—'}<Text style={activityStyles.liveUnit}> km</Text></Text></View>
-            <View style={activityStyles.liveStat}><Text style={activityStyles.liveLabel}>SPEED</Text><Text style={activityStyles.liveValue}>{locationAccess ? speedKmh.toFixed(1) : '—'}<Text style={activityStyles.liveUnit}> km/h</Text></Text></View>
+          <Text style={[activityStyles.timer, isDark && activityStyles.accentDark]} numberOfLines={1} adjustsFontSizeToFit>{formatTime(seconds)}</Text>
+          <WorkoutMotion type={selected.type} paused={paused} seconds={seconds} />
+          {(selected.tracksMovement || selected.needsLocation) && <View style={[activityStyles.liveStats, isDark && activityStyles.surfaceDark, isDark ? metricShadows.dark : metricShadows.light]}>
+            {selected.tracksMovement && <View style={activityStyles.liveStat}><Text style={[activityStyles.liveLabel, isDark && activityStyles.secondaryDark]}>STEPS</Text><Text style={[activityStyles.liveValue, isDark && activityStyles.textDark]}>{stepAccess ? steps.toLocaleString() : '—'}</Text></View>}
+            <View style={activityStyles.liveStat}><Text style={[activityStyles.liveLabel, isDark && activityStyles.secondaryDark]}>DISTANCE</Text><Text style={[activityStyles.liveValue, isDark && activityStyles.textDark]}>{locationAccess ? distanceKm.toFixed(2) : '—'}<Text style={[activityStyles.liveUnit, isDark && activityStyles.secondaryDark]}> km</Text></Text></View>
+            <View style={activityStyles.liveStat}><Text style={[activityStyles.liveLabel, isDark && activityStyles.secondaryDark]}>SPEED</Text><Text style={[activityStyles.liveValue, isDark && activityStyles.textDark]}>{locationAccess ? speedKmh.toFixed(1) : '—'}<Text style={[activityStyles.liveUnit, isDark && activityStyles.secondaryDark]}> km/h</Text></Text></View>
           </View>}
-          {selected.needsLocation && !locationAccess && <Text style={activityStyles.permissionHint}>Location permission is needed to measure distance and speed. The activity timer and step count still work without it.</Text>}
+          {selected.needsLocation && !locationAccess && <Text style={[activityStyles.permissionHint, isDark && activityStyles.secondaryDark]}>Location permission is needed to measure distance and speed. The activity timer and step count still work without it.</Text>}
           <View style={activityStyles.controls}>
-            <MotionPressable style={[activityStyles.pauseButton, isDark && activityStyles.pauseButtonDark]} onPress={togglePause}><Text style={[activityStyles.pauseText, isDark && activityStyles.textDark]}>{paused ? 'Resume' : 'Pause'}</Text></MotionPressable>
+            <MotionPressable haptic="light" accessibilityRole="button" style={[activityStyles.pauseButton, isDark && activityStyles.pauseButtonDark]} onPress={togglePause}>
+              <Text style={[activityStyles.pauseText, isDark && activityStyles.textDark]}>{paused ? 'Resume' : 'Pause'}</Text>
+            </MotionPressable>
             <MotionPressable style={activityStyles.stopButton} onPress={finish}><Text style={activityStyles.stopText}>Stop & save</Text></MotionPressable>
           </View>
-        </View>
+        </ScrollView>
       </SafeAreaView>
     );
   }
 
-  if (completedRecord) {
-    const completedOption = ACTIVITY_OPTIONS.find((option) => option.type === completedRecord.type);
-    const summaryStats = [
-      { label: 'Duration', value: formatTime(completedRecord.durationSeconds), icon: 'time-outline' as const },
-      ...(completedRecord.steps === null ? [] : [{ label: 'Steps', value: completedRecord.steps.toLocaleString(), icon: 'footsteps-outline' as const }]),
-      ...(completedRecord.distanceKm === null ? [] : [{ label: 'Distance', value: `${completedRecord.distanceKm.toFixed(2)} km`, icon: 'navigate-outline' as const }]),
-      ...(completedRecord.averageSpeedKmh === null ? [] : [{ label: 'Average speed', value: `${completedRecord.averageSpeedKmh.toFixed(1)} km/h`, icon: 'speedometer-outline' as const }]),
-    ];
+  const openHistory = () => {
+    setShowHistory(true);
+    setCompletedRecord(null);
+  };
+  const closeSummary = () => setCompletedRecord(null);
+  const safe = [activityStyles.safe, isDark && activityStyles.safeDark];
+  const status = <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />;
+
+  if (showHistory) {
     return (
-      <SafeAreaView style={[activityStyles.safe, isDark && activityStyles.safeDark]} edges={['top', 'left', 'right']}>
-        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-        <ScrollView contentContainerStyle={[activityStyles.page, wideLayout && activityStyles.pageWide]}>
-          <View style={activityStyles.summaryHeader}>
-            <View style={activityStyles.summaryCheck}><Ionicons name="checkmark" size={25} color="#FFFFFF" /></View>
-            <Text style={[activityStyles.summaryEyebrow, isDark && activityStyles.secondaryDark]}>SESSION SAVED</Text>
-            <Text style={[activityStyles.summaryTitle, isDark && activityStyles.textDark]}>{completedOption?.label ?? 'Activity'} complete</Text>
-            <Text style={[activityStyles.summaryDate, isDark && activityStyles.secondaryDark]}>{new Date(completedRecord.startedAt).toLocaleString(undefined, { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</Text>
-          </View>
-          <View style={activityStyles.summaryGrid}>
-            {summaryStats.map((stat) => <View key={stat.label} style={[activityStyles.summaryStat, isDark && activityStyles.surfaceDark]}>
-              <View style={activityStyles.summaryIcon}><Ionicons name={stat.icon} size={19} color="#315D46" /></View>
-              <Text style={[activityStyles.summaryLabel, isDark && activityStyles.secondaryDark]}>{stat.label}</Text>
-              <Text style={[activityStyles.summaryValue, isDark && activityStyles.textDark]}>{stat.value}</Text>
-            </View>)}
-          </View>
-          <MotionPressable style={activityStyles.summaryDone} onPress={() => setCompletedRecord(null)} accessibilityRole="button">
-            <Text style={activityStyles.summaryDoneText}>View activity history</Text>
-          </MotionPressable>
-        </ScrollView>
-        <BottomTabBar activeTab={activeTab} onTabPress={onTabPress} />
+      <SafeAreaView style={safe}>
+        {status}
+        <History history={history} today={today}
+          onBack={() => setShowHistory(false)} onSelect={setCompletedRecord} />
+        {completedRecord && <SavedWorkout record={completedRecord} onClose={closeSummary} origin="History" />}
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={[activityStyles.safe, isDark && activityStyles.safeDark]} edges={['top', 'left', 'right']}>
-        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
-      <ScrollView contentContainerStyle={[activityStyles.page, wideLayout && activityStyles.pageWide]}>
-        <View style={activityStyles.header}><Text style={[activityStyles.title, isDark && activityStyles.textDark]}>Activity</Text><Text style={[activityStyles.subtitle, isDark && activityStyles.secondaryDark]}>A walk, a run, or a few quiet minutes.</Text></View>
-        <MotionPressable style={activityStyles.monthCard} onPress={() => setShowHistory((value) => !value)} accessibilityRole="button">
-          <Text style={activityStyles.monthLabel}>ACTIVITIES THIS MONTH</Text>
-          <Text style={activityStyles.monthCount}>{thisMonth.length}</Text>
-          <Text style={activityStyles.monthCaption}>{showHistory ? 'Tap to hide history' : 'Tap to view this month’s history'}</Text>
-        </MotionPressable>
-        <Text style={[activityStyles.sectionTitle, isDark && activityStyles.textDark]}>Choose an activity</Text>
-        <View style={[activityStyles.options, wideLayout && activityStyles.optionsWide]}>
-          {ACTIVITY_OPTIONS.map((option) => <MotionPressable key={option.type} style={[activityStyles.option, isDark && activityStyles.surfaceDark, wideLayout && activityStyles.optionWide]} onPress={() => confirmStart(option.type)} accessibilityRole="button" accessibilityLabel={`Choose ${option.label}`}>
-            <View style={activityStyles.optionIconWrap}><Ionicons name={activityGlyph[option.type]} size={22} color="#315D46" /></View><Text style={[activityStyles.optionLabel, isDark && activityStyles.textDark]}>{option.label}</Text><Ionicons name="chevron-forward" size={18} color="#718077" />
-          </MotionPressable>)}
-        </View>
-        {showHistory && <>
-        <View style={activityStyles.historyHeader}><Text style={[activityStyles.sectionTitle, isDark && activityStyles.textDark]}>This month’s history</Text><Text style={activityStyles.historyCount}>{thisMonth.length}</Text></View>
-        {thisMonth.length === 0 ? <Text style={[activityStyles.empty, isDark && activityStyles.surfaceDark, isDark && activityStyles.secondaryDark]}>Your completed activities will appear here.</Text> : thisMonth.map((item) => {
-          const option = ACTIVITY_OPTIONS.find((entry) => entry.type === item.type);
-          return <View key={item.id} style={[activityStyles.historyItem, isDark && activityStyles.surfaceDark]}>
-            <View style={activityStyles.historyGlyph}><Ionicons name={activityGlyph[item.type]} size={20} color="#315D46" /></View>
-            <View style={activityStyles.historyCopy}><Text style={[activityStyles.historyName, isDark && activityStyles.textDark]}>{option?.label ?? item.type}</Text><Text style={[activityStyles.historyDate, isDark && activityStyles.secondaryDark]}>{new Date(item.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · {formatTime(item.durationSeconds)}</Text></View>
-            {item.distanceKm !== null && <Text style={activityStyles.historyDistance}>{item.distanceKm.toFixed(2)} km</Text>}
-          </View>;
-        })}
-        </>}
-      </ScrollView>
-      <BottomTabBar activeTab={activeTab} onTabPress={onTabPress} />
+    <SafeAreaView style={safe} edges={['top', 'left', 'right']}>
+      {status}
+      {completedRecord
+        ? <ActivitySummary record={completedRecord} onHistory={openHistory} />
+        : <ActivityPicker history={history} onHistory={openHistory} onStart={confirmStart} />}
+      <BottomTabBar activeTab={activeTab} onTabPress={tab => {
+        if (tab === 'Activity') setCompletedRecord(null);
+        onTabPress(tab);
+      }} />
     </SafeAreaView>
+  );
+}
+
+function BackButton({ label, onPress }: { label: string; onPress: () => void }) {
+  const { isDark } = useAppTheme();
+  return (
+    <MotionPressable style={activityStyles.back} onPress={onPress} accessibilityRole="button" accessibilityLabel={`Back to ${label}`}>
+      <Ionicons name="chevron-back" size={21} color={isDark ? darkColors.accent : '#315D46'} />
+      <Text style={[activityStyles.backText, isDark && activityStyles.accentDark]}>{label}</Text>
+    </MotionPressable>
+  );
+}
+
+function ActivityPicker({ history, onHistory, onStart }: {
+  history: ActivityRecord[];
+  onHistory: () => void;
+  onStart: (type: ActivityType) => void;
+}) {
+  const { isDark } = useAppTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const available = (Math.min(width, 900) - 44) / Math.max(1, fontScale);
+  const countLabel = history.length === 1 ? 'activity' : 'activities';
+  return (
+    <ScrollView contentContainerStyle={[activityStyles.page, activityStyles.pageWide]}>
+      <Text style={[activityStyles.title, isDark && activityStyles.textDark]} accessibilityRole="header">Activity</Text>
+      <MotionPressable
+        motion="card"
+        style={[activityStyles.monthCard, isDark ? metricShadows.dark : metricShadows.light]}
+        accessibilityRole="button"
+        accessibilityLabel={`${history.length} ${countLabel} this month. View history`}
+        onPress={onHistory}
+      >
+        <View style={activityStyles.monthHeader}>
+          <Text style={activityStyles.monthLabel}>THIS MONTH</Text>
+          <View style={activityStyles.historyLink}>
+            <Text style={activityStyles.historyLinkText}>History</Text>
+            <Ionicons name="chevron-forward" color="#CBF4D6" size={16} />
+          </View>
+        </View>
+        <View style={activityStyles.countRow}>
+          <Text style={activityStyles.count}>{history.length}</Text>
+          <Text style={activityStyles.countLabel}>{countLabel}</Text>
+        </View>
+      </MotionPressable>
+      {groups.map(group => (
+        <View key={group.title}>
+          <Text accessibilityRole="header" style={[activityStyles.sectionTitle, isDark && activityStyles.textDark]}>{group.title}</Text>
+          <View style={activityStyles.options}>
+            {group.types.map((type, index) => {
+              const full = available < 294 || (group.types.length % 2 === 1 && index === group.types.length - 1);
+              const size = available >= 664
+                ? (group.types.length === 4 ? activityStyles.quarter : activityStyles.third)
+                : full ? activityStyles.full : activityStyles.half;
+              return (
+                <MotionPressable key={type} motion={size === activityStyles.full ? 'card' : 'tile'} accessibilityRole="button" onPress={() => onStart(type)}
+                  style={[activityStyles.option, size, isDark && activityStyles.surfaceDark]}>
+                  <ActivityIcon type={type} />
+                  <Text style={[activityStyles.optionLabel, isDark && activityStyles.textDark]}>{activityLabel(type)}</Text>
+                </MotionPressable>
+              );
+            })}
+          </View>
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+function History({ history, today, onBack, onSelect }: {
+  history: ActivityRecord[];
+  today: Date;
+  onBack: () => void;
+  onSelect: (record: ActivityRecord) => void;
+}) {
+  const { isDark } = useAppTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const stackDuration = width / fontScale < 365;
+  const sections = React.useMemo(() => {
+    const byDate = new Map<number, ActivityRecord[]>();
+    for (const record of history) {
+      const key = new Date(record.startedAt).getDate();
+      const rows = byDate.get(key);
+      if (rows) rows.push(record);
+      else byDate.set(key, [record]);
+    }
+    return Array.from(byDate, ([key, data]) => ({
+      key: String(key),
+      title: key === today.getDate() ? 'Today' : new Date(data[0].startedAt).toLocaleDateString(undefined, {
+        weekday: 'short', day: 'numeric', month: 'short',
+      }),
+      data,
+    }));
+  }, [history, today]);
+  return (
+    <View style={[activityStyles.historyPage, activityStyles.pageWide]}>
+      <BackButton label="Activity" onPress={onBack} />
+      <View style={[activityStyles.historyHeader, isDark && activityStyles.historyHeaderDark]}>
+        <Text accessibilityRole="header" style={[activityStyles.title, activityStyles.historyTitle, isDark && activityStyles.textDark]}>History</Text>
+        <View style={activityStyles.monthStamp}>
+          <Ionicons name="calendar-outline" size={16} color={isDark ? darkColors.muted : '#526557'} accessible={false} />
+          <Text style={[activityStyles.monthName, isDark && activityStyles.secondaryDark]}>
+            {today.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+          </Text>
+        </View>
+      </View>
+      <SectionList
+        sections={sections}
+        keyExtractor={record => record.id}
+        stickySectionHeadersEnabled={false}
+        contentContainerStyle={activityStyles.historyContent}
+        ListEmptyComponent={
+          <View style={activityStyles.empty}>
+            <Ionicons name="calendar-outline" size={32} color={isDark ? darkColors.accent : '#315D46'} />
+            <Text style={[activityStyles.emptyText, isDark && activityStyles.secondaryDark]}>
+              No activities recorded this month.
+            </Text>
+          </View>
+        }
+        renderSectionHeader={({ section }) => (
+          <Text accessibilityRole="header" style={[activityStyles.dayTitle, isDark && activityStyles.secondaryDark]}>{section.title}</Text>
+        )}
+        renderItem={({ item }) => (
+          <MotionPressable motion="card" style={[activityStyles.historyItem, isDark && activityStyles.surfaceDark]}
+            accessibilityRole="button" accessibilityHint="Opens activity summary" onPress={() => onSelect(item)}>
+            {item.route?.length ? <RouteThumbnail route={item.route} /> : <ActivityIcon type={item.type} />}
+            <View style={[activityStyles.historyDetails, stackDuration && activityStyles.stackedDetails]}>
+              <View style={!stackDuration && activityStyles.historyCopy}>
+                <Text style={[activityStyles.historyName, isDark && activityStyles.textDark]}>{activityLabel(item.type)}</Text>
+                <Text style={[activityStyles.historyDate, isDark && activityStyles.secondaryDark]}>
+                  {new Date(item.startedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                  {item.distanceKm != null && ` · ${item.distanceKm.toFixed(2)} km`}
+                </Text>
+              </View>
+              <Text style={[activityStyles.duration, isDark && activityStyles.accentDark]}>{formatTime(item.durationSeconds)}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={17} color={isDark ? darkColors.muted : '#596D61'} />
+          </MotionPressable>
+        )}
+      />
+    </View>
+  );
+}
+
+export function SavedWorkout({ record, onClose, origin }: {
+  record: ActivityRecord;
+  onClose: () => void;
+  origin: 'History' | 'Calendar';
+}) {
+  const { isDark, reduceMotion } = useAppTheme();
+  return (
+    <Modal animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={onClose}>
+      <SafeAreaProvider>
+        <SafeAreaView style={[activityStyles.safe, isDark && activityStyles.safeDark]}>
+          <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+          <View style={activityStyles.summaryNav}><BackButton label={origin} onPress={onClose} /></View>
+          <ActivitySummary record={record} onHistory={onClose} origin={origin} />
+        </SafeAreaView>
+      </SafeAreaProvider>
+    </Modal>
+  );
+}
+
+function ActivitySummary({ record, onHistory, origin }: {
+  record: ActivityRecord;
+  onHistory: () => void;
+  origin?: 'History' | 'Calendar';
+}) {
+  const fromHistory = !!origin;
+  const { isDark } = useAppTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const summaryStats = [
+    { label: 'Duration', value: formatTime(record.durationSeconds), icon: 'time-outline' as const },
+    ...(record.steps === null ? [] : [{ label: 'Steps', value: record.steps.toLocaleString(), icon: 'footsteps-outline' as const }]),
+    ...(record.distanceKm === null ? [] : [{ label: 'Distance', value: `${record.distanceKm.toFixed(2)} km`, icon: 'navigate-outline' as const }]),
+    ...(record.averageSpeedKmh === null ? [] : [{ label: 'Average speed', value: `${record.averageSpeedKmh.toFixed(1)} km/h`, icon: 'speedometer-outline' as const }]),
+  ];
+  return (
+    <ScrollView contentContainerStyle={[activityStyles.page, activityStyles.pageWide]}>
+      <View style={activityStyles.summaryHeader}>
+        {fromHistory ? <ActivityIcon type={record.type} /> : (
+          <View style={activityStyles.summaryCheck}><Ionicons name="checkmark" size={25} color="#FFFFFF" /></View>
+        )}
+        <Text style={[activityStyles.summaryEyebrow, isDark && activityStyles.secondaryDark]}>{fromHistory ? 'ACTIVITY SUMMARY' : 'SESSION SAVED'}</Text>
+        <Text style={[activityStyles.summaryTitle, isDark && activityStyles.textDark]}>{activityLabel(record.type)}{!fromHistory && ' complete'}</Text>
+        <Text style={[activityStyles.summaryDate, isDark && activityStyles.secondaryDark]}>{new Date(record.startedAt).toLocaleString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</Text>
+      </View>
+      {!!record.route?.length && <RouteMap route={record.route} />}
+      <View style={activityStyles.summaryGrid}>
+        {summaryStats.map((stat, index) => <View key={stat.label} style={[
+          activityStyles.summaryStat,
+          ((index === 0 && summaryStats.length % 2 === 1) || width / fontScale < 360) && activityStyles.full,
+          isDark && activityStyles.surfaceDark,
+          isDark ? metricShadows.dark : metricShadows.light,
+        ]}>
+          <View style={[activityStyles.summaryIcon, isDark && activityStyles.insetDark]}><Ionicons name={stat.icon} size={19} color={isDark ? darkColors.accent : '#315D46'} /></View>
+          <Text style={[activityStyles.summaryLabel, isDark && activityStyles.secondaryDark]}>{stat.label}</Text>
+          <Text style={[activityStyles.summaryValue, isDark && activityStyles.textDark]}>{stat.value}</Text>
+        </View>)}
+      </View>
+      <MotionPressable style={activityStyles.summaryDone} onPress={onHistory} accessibilityRole="button">
+        <Text style={activityStyles.summaryDoneText}>{origin ? `Back to ${origin.toLowerCase()}` : 'View activity history'}</Text>
+      </MotionPressable>
+    </ScrollView>
   );
 }
 
 const activityStyles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#F2F5F2' },
-  safeDark: { backgroundColor: '#182720' }, surfaceDark: { backgroundColor: '#263930', borderColor: '#344B3C' }, textDark: { color: '#EFF6F0' }, secondaryDark: { color: '#B7C6BA' }, pauseButtonDark: { backgroundColor: '#34473A' },
+  ...darkStyles, pauseButtonDark: { backgroundColor: '#34473A' },
   page: { padding: 22, paddingBottom: 112 },
   pageWide: { width: '100%', maxWidth: 900, alignSelf: 'center' },
-  header: { marginTop: 12, marginBottom: 20 },
-  title: { color: '#1D2D28', fontSize: 32, fontWeight: '700' },
-  subtitle: { color: '#68766F', fontSize: 15, marginTop: 6 },
-  monthCard: { backgroundColor: '#193C35', borderRadius: 16, padding: 22, marginBottom: 25 },
-  monthLabel: { color: '#D4E2D9', fontSize: 12, letterSpacing: 0.8, fontWeight: '700' },
-  monthCount: { color: '#fff', fontSize: 44, fontWeight: '700', marginTop: 7 },
-  monthCaption: { color: '#D4E2D9', fontSize: 13, marginTop: 2 },
-  sectionTitle: { color: '#24342D', fontSize: 19, fontWeight: '700' },
-  options: { marginTop: 12, marginBottom: 22 },
-  optionsWide: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
-  option: { width: '100%', minHeight: 68, backgroundColor: '#FFFFFF', borderRadius: 16, paddingHorizontal: 13, paddingVertical: 11, marginBottom: 9, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: '#E1E8E1' },
-  optionWide: { width: '48%' },
-  optionIconWrap: { width: 42, height: 42, borderRadius: 13, backgroundColor: '#E8F0E9', alignItems: 'center', justifyContent: 'center' }, optionLabel: { color: '#24342D', fontSize: 15, fontWeight: '600', marginLeft: 12, flex: 1 },
-  historyHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
-  historyCount: { color: '#315D46', fontSize: 14, fontWeight: '700' },
-  empty: { color: '#68766F', fontSize: 14, lineHeight: 20, padding: 18, backgroundColor: '#FFFFFF', borderRadius: 16 },
-  historyItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 16, padding: 15, marginBottom: 9, borderWidth: 1, borderColor: '#E1E8E1' },
-  historyGlyph: { width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E8F0E9' }, historyCopy: { flex: 1 }, historyName: { color: '#24342D', fontSize: 14, fontWeight: '600' }, historyDate: { color: '#68766F', fontSize: 12, marginTop: 4 }, historyDistance: { color: '#315D46', fontSize: 13, fontWeight: '700' },
+  title: { color: '#1D2D28', fontSize: 32, fontWeight: '700', marginTop: 6, marginBottom: 16 },
+  monthCard: { padding: 18, backgroundColor: '#193C35', borderColor: '#335B4D', borderWidth: 1, borderRadius: 16 },
+  monthHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' },
+  monthLabel: { color: '#C0D8CC', fontSize: 12, letterSpacing: 1, fontWeight: '700' },
+  historyLink: { flexDirection: 'row', gap: 3, alignItems: 'center' },
+  historyLinkText: { color: '#CBF4D6', fontSize: 15, fontWeight: '600' },
+  countRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 9, marginTop: 3 },
+  count: { fontSize: 44, color: '#FFFFFF', fontWeight: '700', fontVariant: ['tabular-nums'] },
+  countLabel: { fontSize: 18, color: '#E3F2EA', fontWeight: '500' },
+  sectionTitle: { color: '#24342D', fontSize: 19, fontWeight: '700', marginTop: 24, marginBottom: 12 },
+  options: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12 },
+  option: {
+    minHeight: 72, backgroundColor: '#FFFFFF', borderRadius: 16, padding: 12, gap: 9, flexDirection: 'row',
+    alignItems: 'center', borderWidth: 1, borderColor: '#DFE8E0', boxShadow: '0 3px 7px rgba(17,40,28,0.08)',
+  },
+  full: { width: '100%' },
+  half: { width: '48.2%' },
+  third: { width: '32%' },
+  quarter: { width: '23.5%' },
+  icon: { width: 40, height: 40, borderRadius: 13, backgroundColor: '#E3F3E7', alignItems: 'center', justifyContent: 'center' },
+  recoveryIcon: { backgroundColor: '#F0EBFB' },
+  recoveryIconDark: { backgroundColor: '#443D59' },
+  optionLabel: { color: '#24342D', fontSize: 15, fontWeight: '600', flex: 1 },
+  historyPage: { flex: 1, paddingHorizontal: 22 },
+  back: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingRight: 14 },
+  backText: { color: '#315D46', fontSize: 16, fontWeight: '600' },
+  historyHeader: {
+    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center',
+    columnGap: 14, rowGap: 6, paddingTop: 6, paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#CAD8CE',
+  },
+  historyHeaderDark: { borderBottomColor: darkColors.border },
+  historyTitle: { marginTop: 0, marginBottom: 0 },
+  monthStamp: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%' },
+  monthName: { flexShrink: 1, color: '#526557', fontSize: 14, fontWeight: '600' },
+  historyContent: { paddingBottom: 20 },
+  dayTitle: { fontWeight: '600', fontSize: 14, color: '#526557', marginTop: 20, marginBottom: 9 },
+  empty: { paddingVertical: 48, alignItems: 'center', gap: 14 },
+  emptyText: { color: '#55695C', fontSize: 15, textAlign: 'center' },
+  historyItem: {
+    flexDirection: 'row', gap: 9, alignItems: 'center', backgroundColor: '#FFFFFF', borderRadius: 16,
+    padding: 13, marginBottom: 9, borderWidth: 1, borderColor: '#E1E8E1',
+  },
+  historyDetails: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  stackedDetails: { flexDirection: 'column', alignItems: 'flex-start' },
+  historyCopy: { flex: 1 },
+  summaryNav: { paddingHorizontal: 18 },
+  historyName: { color: '#24342D', fontSize: 16, fontWeight: '600' },
+  historyDate: { color: '#55695C', fontSize: 12, marginTop: 4 },
+  duration: { color: '#315D46', fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
   summaryHeader: { alignItems: 'center', marginTop: 28, marginBottom: 28 },
-  summaryCheck: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#315D46', alignItems: 'center', justifyContent: 'center', marginBottom: 18 },
-  summaryEyebrow: { color: '#68766F', fontSize: 12, letterSpacing: 1, fontWeight: '700' },
+  summaryCheck: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#315D46', alignItems: 'center', justifyContent: 'center' },
+  summaryEyebrow: { marginTop: 16, color: '#55695C', fontSize: 12, letterSpacing: 1, fontWeight: '700' },
   summaryTitle: { color: '#1D2D28', fontSize: 28, fontWeight: '700', marginTop: 7, textAlign: 'center' },
-  summaryDate: { color: '#68766F', fontSize: 14, marginTop: 7, textAlign: 'center' },
-  summaryGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 },
+  summaryDate: { color: '#55695C', fontSize: 14, marginTop: 7, textAlign: 'center' },
+  summaryGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 16 },
   summaryStat: { width: '48%', minHeight: 120, backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, borderWidth: 1, borderColor: '#E1E8E1' },
   summaryIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: '#E8F0E9', alignItems: 'center', justifyContent: 'center' },
-  summaryLabel: { color: '#68766F', fontSize: 13, marginTop: 12 },
+  summaryLabel: { color: '#55695C', fontSize: 13, marginTop: 12 },
   summaryValue: { color: '#24342D', fontSize: 19, fontWeight: '700', marginTop: 3 },
   summaryDone: { minHeight: 52, justifyContent: 'center', alignItems: 'center', borderRadius: 14, backgroundColor: '#315D46', marginTop: 24 },
   summaryDoneText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
-  session: { flex: 1, alignItems: 'center', padding: 24, justifyContent: 'center' },
-  back: { position: 'absolute', left: 22, top: 16, minHeight: 44, justifyContent: 'center' }, backText: { color: '#315D46', fontSize: 15, fontWeight: '600' },
-  sessionIcon: { fontSize: 42 }, sessionTitle: { color: '#1D2D28', fontSize: 26, fontWeight: '700', marginTop: 9 }, timer: { color: '#315D46', fontSize: 52, fontWeight: '700', fontVariant: ['tabular-nums'], marginTop: 10 },
-  walkWrap: { height: 160, alignItems: 'center', justifyContent: 'center' }, walkIcon: { fontSize: 58 }, walkHint: { color: '#68766F', fontSize: 14, marginTop: 12 },
-  breathWrap: { height: 200, width: '100%', alignItems: 'center', justifyContent: 'center' }, breathCircle: { position: 'absolute', width: 154, height: 154, borderRadius: 77, backgroundColor: '#E5EFE7', borderWidth: 1, borderColor: '#D5E3D7' }, breathText: { color: '#315D46', fontSize: 22, fontWeight: '700' }, breathHint: { color: '#68766F', fontSize: 14, marginTop: 8 },
-  liveStats: { flexDirection: 'row', width: '100%', backgroundColor: '#FFFFFF', borderRadius: 16, paddingVertical: 16, marginTop: 8, borderWidth: 1, borderColor: '#E1E8E1' }, liveStat: { flex: 1, alignItems: 'center' }, liveLabel: { color: '#718077', fontSize: 11, fontWeight: '700' }, liveValue: { color: '#24342D', fontSize: 16, fontWeight: '700', marginTop: 6 }, liveUnit: { color: '#68766F', fontSize: 11, fontWeight: '500' },
-  permissionHint: { color: '#68766F', textAlign: 'center', fontSize: 13, lineHeight: 19, marginTop: 12 },
+  session: { flexGrow: 1, alignItems: 'center', padding: 24, justifyContent: 'center' },
+  sessionTitle: { color: '#1D2D28', fontSize: 26, fontWeight: '700', marginTop: 9 }, timer: { color: '#315D46', fontSize: 52, fontWeight: '700', fontVariant: ['tabular-nums'], marginTop: 10 },
+  liveStats: { flexDirection: 'row', width: '100%', backgroundColor: '#FFFFFF', borderRadius: 16, paddingVertical: 16, marginTop: 8, borderWidth: 1, borderColor: '#E1E8E1' }, liveStat: { flex: 1, alignItems: 'center' }, liveLabel: { color: '#586C5F', fontSize: 11, fontWeight: '700' }, liveValue: { color: '#24342D', fontSize: 16, fontWeight: '700', marginTop: 6 }, liveUnit: { color: '#55695C', fontSize: 11, fontWeight: '500' },
+  permissionHint: { color: '#55695C', textAlign: 'center', fontSize: 13, lineHeight: 19, marginTop: 12 },
   controls: { flexDirection: 'row', gap: 12, width: '100%', marginTop: 24 }, pauseButton: { flex: 1, minHeight: 52, padding: 15, borderRadius: 14, backgroundColor: '#E4EBE5', alignItems: 'center', justifyContent: 'center' }, pauseText: { color: '#24342D', fontSize: 15, fontWeight: '600' }, stopButton: { flex: 1, minHeight: 52, padding: 15, borderRadius: 14, backgroundColor: '#315D46', alignItems: 'center', justifyContent: 'center' }, stopText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
 });

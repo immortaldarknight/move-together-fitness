@@ -30,6 +30,8 @@ export default function BottomTabBar({ activeTab, onTabPress }: BottomTabBarProp
         return (
           <MotionPressable
             key={tab.key}
+            motion="icon"
+            haptic={!selected && tab.key !== 'Friends' ? 'selection' : undefined}
             style={styles.item}
             onPress={() => onTabPress(tab.key)}
             accessibilityRole="tab"

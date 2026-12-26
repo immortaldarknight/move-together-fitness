@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { MotionPressable } from './MotionPressable';
 import { askCoach, type CoachMessage, type CoachMetrics } from './chatService';
-import { useAppTheme } from './AppTheme';
+import { darkColors, darkStyles, useAppTheme } from './AppTheme';
 
 const starterPrompts = [
   'How can I earn more Stat Points today?',
@@ -18,7 +18,7 @@ type CoachScreenProps = {
 };
 
 export default function CoachScreen({ metrics, onBack }: CoachScreenProps) {
-  const { isDark } = useAppTheme();
+  const { isDark, reduceMotion } = useAppTheme();
   const [messages, setMessages] = useState<CoachMessage[]>([
     { role: 'assistant', content: 'Hi, I’m your Move Together coach. Ask how Stat Points work, how to make progress today, or for a realistic gym schedule.' },
   ]);
@@ -28,7 +28,7 @@ export default function CoachScreen({ metrics, onBack }: CoachScreenProps) {
   const [error, setError] = useState('');
   const scrollRef = useRef<any>(null);
 
-  useEffect(() => { scrollRef.current?.scrollToEnd({ animated: true }); }, [messages, sending, error]);
+  useEffect(() => { scrollRef.current?.scrollToEnd({ animated: !reduceMotion }); }, [messages, sending, error, reduceMotion]);
 
   const sendMessage = async (text = draft) => {
     const content = text.trim();
@@ -53,14 +53,14 @@ export default function CoachScreen({ metrics, onBack }: CoachScreenProps) {
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <KeyboardAvoidingView style={styles.layout} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={6}>
         <View style={[styles.header, isDark && styles.headerDark]}>
-          <MotionPressable style={styles.back} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back to home">
-            <Ionicons name="chevron-back" size={23} color="#315D46" />
+          <MotionPressable motion="icon" style={styles.back} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back to home">
+            <Ionicons name="chevron-back" size={23} color={isDark ? darkColors.accent : '#315D46'} />
           </MotionPressable>
           <View style={styles.titleWrap}>
             <Text style={[styles.eyebrow, isDark && styles.secondaryDark]}>SARVAM 105B</Text>
             <Text style={[styles.title, isDark && styles.textDark]}>Fitness coach</Text>
           </View>
-          <View style={styles.badge}><Ionicons name="sparkles" size={19} color="#315D46" /></View>
+          <View style={[styles.badge, isDark && styles.insetDark]}><Ionicons name="sparkles" size={19} color={isDark ? darkColors.accent : '#315D46'} /></View>
         </View>
 
         <ScrollView ref={scrollRef} style={styles.scroll} contentContainerStyle={styles.messages} keyboardShouldPersistTaps="handled">
@@ -81,15 +81,15 @@ export default function CoachScreen({ metrics, onBack }: CoachScreenProps) {
           {messages.length === 1 && (
             <View style={styles.promptList}>
               {starterPrompts.map((prompt) => (
-                <MotionPressable key={prompt} style={styles.prompt} onPress={() => sendMessage(prompt)}>
-                  <Text style={[styles.promptText, isDark && styles.promptTextDark]}>{prompt}</Text>
-                  <Ionicons name="arrow-up" size={17} color="#315D46" />
+                <MotionPressable key={prompt} motion="card" accessibilityRole="button" style={[styles.prompt, isDark && styles.insetDark]} onPress={() => sendMessage(prompt)}>
+                  <Text style={[styles.promptText, isDark && styles.accentDark]}>{prompt}</Text>
+                  <Ionicons name="arrow-up" size={17} color={isDark ? darkColors.accent : '#315D46'} />
                 </MotionPressable>
               ))}
             </View>
           )}
           {sending && <View style={[styles.bubble, isDark ? styles.assistantBubbleDark : styles.assistantBubble]}><Text style={[styles.typing, isDark && styles.secondaryDark]}>Thinking…</Text></View>}
-          {!!error && <Text style={styles.error}>{error}</Text>}
+          {!!error && <Text style={[styles.error, isDark && styles.errorDark]}>{error}</Text>}
         </ScrollView>
 
         <View style={[styles.composer, isDark && styles.surfaceDark]}>
@@ -97,7 +97,7 @@ export default function CoachScreen({ metrics, onBack }: CoachScreenProps) {
             value={draft}
             onChangeText={setDraft}
             placeholder="Ask about your score or routine"
-            placeholderTextColor="#79877E"
+            placeholderTextColor={isDark ? darkColors.placeholder : '#5D7164'}
             style={[styles.input, isDark && styles.textDark]}
             multiline
             maxLength={1600}
@@ -105,7 +105,7 @@ export default function CoachScreen({ metrics, onBack }: CoachScreenProps) {
             onSubmitEditing={() => sendMessage()}
             accessibilityLabel="Message the fitness coach"
           />
-          <MotionPressable style={[styles.send, (!draft.trim() || sending) && styles.sendDisabled]} disabled={!draft.trim() || sending} onPress={() => sendMessage()} accessibilityRole="button" accessibilityLabel="Send message">
+          <MotionPressable motion="icon" haptic="light" style={[styles.send, (!draft.trim() || sending) && styles.sendDisabled]} disabled={!draft.trim() || sending} onPress={() => sendMessage()} accessibilityRole="button" accessibilityLabel="Send message">
             <Ionicons name="arrow-up" size={20} color="#FFFFFF" />
           </MotionPressable>
         </View>
@@ -116,9 +116,9 @@ export default function CoachScreen({ metrics, onBack }: CoachScreenProps) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#F2F5F2' },
-  safeDark: { backgroundColor: '#182720' }, surfaceDark: { backgroundColor: '#263930', borderColor: '#344B3C' }, textDark: { color: '#EFF6F0' }, secondaryDark: { color: '#B7C6BA' },
+  ...darkStyles,
   layout: { flex: 1 },
-  header: { height: 72, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#D8E1D9' },
+  header: { minHeight: 72, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#D8E1D9' },
   headerDark: { borderBottomColor: '#344B3C' },
   back: { width: 44, height: 44, borderRadius: 22, justifyContent: 'center', alignItems: 'center' },
   titleWrap: { flex: 1, marginLeft: 4 },
@@ -130,21 +130,20 @@ const styles = StyleSheet.create({
   privacyCard: { flexDirection: 'row', alignItems: 'center', gap: 9, padding: 13, marginBottom: 7, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.72)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.96)' },
   privacyText: { flex: 1 },
   privacyTitle: { color: '#26372E', fontSize: 13, fontWeight: '700' },
-  privacyCopy: { color: '#68766F', fontSize: 11, lineHeight: 16, marginTop: 4 },
+  privacyCopy: { color: '#55695C', fontSize: 11, lineHeight: 16, marginTop: 4 },
   bubble: { maxWidth: '88%', paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16 },
   assistantBubble: { alignSelf: 'flex-start', backgroundColor: '#FFFFFF', borderBottomLeftRadius: 5, borderWidth: 1, borderColor: '#E3EAE3' },
   assistantBubbleDark: { alignSelf: 'flex-start', backgroundColor: '#263930', borderBottomLeftRadius: 5, borderWidth: 1, borderColor: '#344B3C' },
   userBubble: { alignSelf: 'flex-end', backgroundColor: '#315D46', borderBottomRightRadius: 5 },
   messageText: { color: '#26372E', fontSize: 14, lineHeight: 20 },
   userText: { color: '#FFFFFF' },
-  typing: { color: '#68766F', fontSize: 13 },
+  typing: { color: '#55695C', fontSize: 13 },
   promptList: { gap: 8, marginTop: 4 },
   prompt: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingHorizontal: 13, paddingVertical: 10, borderRadius: 14, backgroundColor: 'rgba(232,240,233,0.68)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.94)' },
   promptText: { flex: 1, color: '#315D46', fontSize: 13, fontWeight: '600' },
-  promptTextDark: { color: '#B7D6BE' },
   error: { color: '#A43F37', fontSize: 13, lineHeight: 18, paddingHorizontal: 4 },
   composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 9, margin: 13, padding: 8, paddingLeft: 13, borderRadius: 19, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DDE6DE' },
   input: { flex: 1, maxHeight: 110, minHeight: 42, color: '#24342D', fontSize: 14, lineHeight: 20, paddingTop: 10, paddingBottom: 8 },
-  send: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#315D46', alignItems: 'center', justifyContent: 'center' },
+  send: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#315D46', alignItems: 'center', justifyContent: 'center' },
   sendDisabled: { opacity: 0.45 },
 });

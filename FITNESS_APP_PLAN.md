@@ -1,166 +1,126 @@
-# Fitness App Build Notes
+# Move Together fitness app plan
 
-## Goal
+## Product goal
 
-Build a mobile fitness app with four main tabs: **Home**, **Friends**, **Activity**, and **Profile**. The app collects health and workout data with the user's permission, shows progress, and compares Stat Points with friends. Sarvam features should add useful capabilities without making routine tracking calls to an AI model.
+Help someone who keeps putting off exercise choose one small activity, finish it and see how it changes their week. **Stat Points** give that effort a visible result. The next milestone is to let two friends compare the same seven-day measure without sharing their GPS routes or body measurements.
 
-## Current implementation status
+[Setup and demo](README.md) · [Scoring implementation](mobile/src/statPoints.ts) · [Database setup](supabase/schema.sql)
 
-- iPhone is the first target; Expo/React Native is the planned cross-platform framework.
-- The first Home screen and Stat Points calculation are in `mobile/`.
-- iPhone step counts use Expo Pedometer, which is available in Expo Go on iOS; permission is requested in-app.
-- Tapping the Steps card expands a rolling seven-day bar chart with max, min, mean, and percentage change from the first day to today; today is labeled as in progress.
-- The Steps card opens a dedicated full-screen detail view with a Home back button and the rolling seven-day chart and summary stats.
-- A HealthKit adapter and iOS config plugin are in `mobile/` for steps, active calories, walking distance, sleep, weight, and height.
-- Expo Go cannot load the HealthKit native module. The user does not currently have an Apple Developer Program membership, so the native HealthKit build cannot yet be installed on their iPhone through Expo cloud builds.
-- Tapping active calories, distance, or sleep opens the same kind of weekly detail view as Steps, with max, min, mean, change, and a comparison mood when HealthKit history is available.
-- The Activity tab now has a monthly completion count, activity picker, foreground session timer with pause/stop, animated walking/movement and meditation breathing views, persistent local history, and a month calendar that marks each logged activity with its icon.
-- Walking, jogging, and running track steps; location is requested only for outdoor distance/speed. Routes are not saved. Cycling uses location distance/speed.
-- Expo dependencies are installed, and the app has been launched in Expo Go on the user's iPhone. Expo Go supports the current sensor-based steps preview, but not the native HealthKit module; HealthKit testing needs an iOS development build.
-- The Stat Points calculation helper exists. The current Home flow supplies a zero weight modifier and no previous score, so the weight-trend calculation and smoothed multi-day score history are not wired into the app yet.
-- The Friends comparison experience, friend accounts, and cloud-synced score history are planned but not implemented. Activity history currently stays on the device.
-- The Home screen now opens a Sarvam-105B fitness coach for Stat Points guidance and general gym schedules. Sending today's Stat Points, steps, active calories, and distance is optional and controlled in the chat screen; weight, sleep, and heart rate are excluded.
-- Profile is now a working Supabase integration in code: email code or magic-link sign-in plus Google OAuth, persisted login session, editable name/bio/interests/social links, profile photo upload, and a generated unique public code. The user has created the Supabase project, run `supabase/schema.sql`, and added the mobile publishable key and URL to the local `mobile/.env`; Google provider setup is required before Google sign-in. Email return links use the app callback and exchange the PKCE code for a session.
-- The semicircle Stat Points gauge is shared between Home and Profile. Its overlay now uses the exact arc length and the score sits below the arc. The chat screen hides the bottom tab bar. Dark appearance is saved locally and applied across Home, Activity, Profile, detail screens, and chat; users can switch it off from Profile settings.
+## Stat Points
 
-## Design system and responsive layout
+The gauge shows **0 to 1,000 points**. The balance includes today and the previous six local dates. At local midnight the award from seven dates ago expires in full. A rest day adds nothing. There is no extra decay, streak penalty or Monday reset.
 
-Use these rules for every screen while keeping the current fitness features and data flow:
+### Inputs
 
-### Visual tokens
+| Input | Share | Reference amount | Current source |
+| --- | ---: | ---: | --- |
+| Steps | 40% | 10,000 steps | Apple Health daily step count |
+| Active calories | 35% | 600 kcal | Active energy above resting expenditure |
+| Distance | 15% | 8 km | Walking and running distance |
+| Weight trend | 10% reserved | −100 to +100 effort units | Zero until a user opts into a future goal feature |
 
-- **Typography:** use the platform system font so iOS renders San Francisco (SF Pro) and other platforms use their native equivalent. Follow semantic roles and Dynamic Type: large title 34 pt, screen title 28–30 pt, section title 18–20 pt, body 16–17 pt, secondary 13–14 pt, compact labels 11–12 pt. Use regular for reading, semibold for labels, and bold for key values; avoid custom font downloads.
-- **Slate and garden surfaces:** app canvas `#F2F5F2`; raised card `#FFFFFF`; primary text `#1D2D28`; secondary text `#68766F`; forest hero `#193C35`; sage highlight `#E8F0E9`; action green `#315D46`. Reserve green for progress and primary actions.
-- **Shape and spacing:** 16 pt is the standard card, sheet, and control radius. Use 8 pt for small tags and 22 pt for circular avatars. Use an 8 pt spacing rhythm and comfortable 20–24 pt screen gutters.
-- **Glass/material:** reserve a translucent light slate surface (about 70% opacity), a fine white border, and a restrained blur for floating navigation or a future side panel. Keep content cards opaque. Ensure labels stay high contrast; use a solid surface when blur is unavailable or the user enables increased contrast/reduced transparency.
-- **Touch:** make iPhone/iPad controls at least 44 × 44 pt, with larger primary activity controls. On Mac desktop, target at least 28 × 28 pt. Do not shrink text or targets to fit; let content scroll and reflow.
-- **Motion:** use immediate press feedback and interruptible, near-critically-damped springs for touch controls. Keep the pressed scale small and centered so tabs never move between slots. Honor Reduce Motion by removing scale and breathing/walking movement while preserving clear state changes.
+These reference amounts are scoring constants. Height, absolute body weight, sleep and heart rate do not earn or subtract points. The weight adjustment would act on effort before the earning curve. It would not add 100 points directly to the displayed balance.
 
-### Component hierarchy and responsive behavior
+### Calculation
 
-1. **Navigation:** a clear page title and optional avatar/action at the top; four primary destinations remain Home, Friends, Activity, and Profile. On iPhone use a bottom tab bar with 44 pt hit areas. On tablet/desktop use a persistent leading navigation rail/sidebar.
-2. **Primary content canvas:** a vertically scrolling, single-column reading order on phone: page heading → most important score/current state → supporting metrics → trend/history/calendar → secondary explanation. On wider screens, keep the score prominent and arrange related metric cards in a responsive grid without changing their meaning.
-3. **Contextual side drawer:** put secondary controls and filters in a side drawer on wide layouts; on phone present the same content as a sheet or pushed settings/detail screen. Keep account, device, permissions, and app settings under Profile.
-4. **Floating actions:** show a floating action only when it is the main next step for that screen (for example, start an activity). Keep it clear of the bottom tabs and scroll content; use a labeled 44 pt or larger control. Avoid stacking multiple floating actions.
+1. Sum the six awards before today to get the opening balance `B`. Do not include the award that just expired.
+2. Divide each cumulative metric by its reference amount and clamp each ratio to the interval 0–1.2. Extra movement in one category can help, but the activity base cannot exceed 900.
+3. Apply the weight adjustment, then calculate today's award with diminishing returns. Round once and cap the result at the space left below 1,000.
+4. Replace today's entry each time new totals arrive. Sum the seven entries for the gauge. The calendar's net change is today's award minus the expired award.
 
-Glass styling is decorative and must not obscure the screen’s reading order or accessible contrast. Apple recommends using Liquid Glass primarily for functional navigation/control layers and using materials sparingly; its appearance can adapt to accessibility settings. The 44 pt mobile and 28 pt Mac target sizes follow Apple platform guidance.
+```text
+stepsRatio    = clamp(steps / 10000, 0, 1.2)
+calorieRatio  = clamp(activeKcal / 600, 0, 1.2)
+distanceRatio = clamp(distanceKm / 8, 0, 1.2)
 
-## Product structure
+base   = min(900, 1000 × (0.40 × stepsRatio + 0.35 × calorieRatio + 0.15 × distanceRatio))
+effort = clamp(base + clamp(weightModifier, -100, 100), 0, 1000)
+earned = min(1000 - B, round((2000 - B) × (1 - exp(-effort / 8000))))
+balance = B + earned
+```
 
-- **Home:** today's health metrics, current Stat Points, recent trend, and an activity calendar. Put an icon on each day for each completed activity type.
-- **Friends:** friend list, side-by-side Stat Points, history graph, and selectable daily, weekly, or monthly comparisons. Users can opt in to share selected metrics with friends.
-- **Activity:** start and stop a named activity, show an elapsed timer, and save the activity with its date, duration, and available metrics.
-- **Profile:** profile photo, height, weight, goal, account and device connections, permissions, and general settings. Keep settings inside Profile so the app still has the four requested main tabs.
+**Example.** A user starts Monday at zero. Holding other inputs at zero, 1,000 steps give an effort of 40 and an award of 10. A second sync with the same totals still shows 10. If Monday ends at 2,000 steps, the entry becomes 20. The next Monday all 20 expire. If that day earns 12, the calendar shows a net change of −8.
 
-## Build plan
+With an opening balance of 500, the same 40 effort earns 7 points. At 800 it earns 6. The rate falls as the balance grows, but previously earned awards keep their original value until expiration.
 
-### 1. Choose mobile approach and define the first release
+### Full score and workout subtotal
 
-Confirm supported platforms (iOS, Android, or both) and choose a mobile framework that can read Apple's HealthKit and Android Health Connect. Keep device health access behind a small platform-specific data layer. Do not assume every watch exposes every metric; use data the phone's health platform makes available and show the source and last sync time.
+- **Full score.** [HealthKit](mobile/src/healthKit.ts) requests movement totals from seven days before the first of the current month through today. That lookback makes the first day's expiration available. All three activity metrics must be present for a full daily award. A sync can revise the last recorded date and add later dates while leaving older awards intact.
+- **Workout subtotal.** Without a full ledger, the app groups recorded workout steps and distance by local start date. It sets active calories to zero for this estimate. A session with neither steps nor distance can count toward the calendar and streak without creating a score. Raw pedometer totals alone populate the step chart.
+- **No double counting.** The full ledger takes precedence over the subtotal. The app never adds a saved walk to Apple's daily totals. Only the full balance can update the cloud profile or accompany an opt-in coach request.
+- **Dates and missing data.** The app maps local year, month and day to an integer so daylight saving changes do not stretch a day. Before any usable history exists, the gauge waits for data. After known awards have all expired, the balance can be zero.
 
-**Deliverable:** a small screen map and a list of the metrics supported on each platform.
+## Current iPhone experience
 
-### 2. Set up accounts, consent, and profile data
+### Account and profile
 
-Create the user profile and permission flow. Ask only for needed health categories. Request height and weight from the user or a permitted health source; do not assume the phone can provide them. Let the user edit both. Store canonical units: `height_cm`, `weight_kg`, `distance_km`, and `active_calories`.
+[AccountGate](mobile/src/AccountGate.tsx) restores the saved Supabase session before mounting fitness screens. The welcome page offers email registration, password login and Google. New email accounts require a password of at least eight characters and an email confirmation. If confirmation succeeds in the browser but the app cannot exchange the code, the user can log in with the confirmed email and password.
 
-Suggest a weekly weight update, but make it optional and non-judgmental. Keep weight history private by default and never expose it to friends. Put Gmail/Google account connection, profile photo, connected health sources/devices, and app settings under Profile. Ask for only the Google permissions actually needed; Gmail access is not required for fitness tracking unless a later feature needs it.
+[ProfileGate](mobile/src/ProfileScreen.tsx) loads or creates the user's profile and generated `MT-` code. A blank saved name opens setup, including after an interrupted first launch. A suggested Google name can be edited. The photo is optional. Saving the name unlocks Home. A completed profile skips setup on later logins.
 
-**Deliverable:** onboarding, profile, permission status, and a way to disconnect data sources.
+Profile contains the gauge, code, picture, bio, interests, Instagram and X links, customization, settings and sign-out. Signing out clears the session on this device, unmounts the private screens and returns to the welcome screen. A separate account starts with its own cache.
 
-### 3. Connect health data and avoid double counting
+### Home and calendar
 
-Read steps, distance, active calories, workouts, heart rate, and sleep only when the platform provides them and the user grants access. Use HealthKit on iOS and Health Connect on Android as the primary aggregators for phone and watch data. Bluetooth pairing alone does not provide a universal way to read every watch metric; support varies by watch and its health-platform integration.
+Home shows the balance, today's earnings, today's expirations and tomorrow's scheduled expiration. Selecting steps, active calories, distance or sleep opens a seven-day chart with available minimum, maximum, mean, change and a comparison with the week's average. Today's totals are still in progress.
 
-Deduplicate overlapping records from phone, watch, and health aggregator by source and time window before daily totals are calculated. Show unavailable metrics as unavailable instead of treating missing data as zero. Cache recent data and sync incrementally.
+The [monthly calendar](mobile/src/MonthActivityCalendar.tsx) supports four views. Select a date to see its sessions, use the arrows to move between days, or jump between personal records.
 
-**Deliverable:** a normalized daily health record with source metadata, sync time, and deduplication.
+| View | What to look for |
+| --- | --- |
+| Rings | Colored activity segments and time relative to the longest day this month |
+| Streaks | Consecutive dates with a saved session, including streaks crossing a month boundary |
+| Heat | More intense color for more workout minutes |
+| Points | Seven-day balance or subtotal, with earnings, expirations and net change |
 
-### 4. Implement Activity sessions
+### Activity and history
 
-Let a user select an activity, start a timer, pause/resume if supported, and finish it. Save the activity type, start/end time, duration, date, and health data associated with that period. Avoid counting the same workout both as a manual session and as a synced workout. GPS route capture can be a later opt-in feature because it adds location permissions and battery use.
+[Activity](mobile/src/ActivityScreen.tsx) offers walking, jogging, running, cycling, yoga, strength training and meditation. Selecting a workout asks for confirmation. Starting and finishing provide haptic feedback where available. The timer excludes pauses. Meditation uses an inhale and exhale cue.
 
-**Deliverable:** reliable activity logging and activity icons for the calendar.
+Stopping before 60 active seconds offers a choice to continue, stay paused or discard. A saved session opens a summary. Tap the monthly count to open History and select a workout to revisit its summary.
 
-### 5. Implement and validate Stat Points
+Walking, jogging and running can record steps. These activities and cycling can use foreground GPS for distance, speed and a route. Keep the app open. Pauses, gaps over 30 seconds and jumps of at least 200 metres start a new segment. [Route maps](mobile/src/RouteMap.tsx) appear after a workout and in History when enough valid points exist. Older sessions cannot reconstruct an unrecorded route.
 
-Stat Points are the product's main progress measure and the basis for the planned friendly competition between friends. A daily score ranges from 0 to 1,000. The activity portion rewards consistent movement across three inputs, while a bounded weight-trend modifier can reflect a user's own goal without treating body size as a penalty.
+### Sarvam coach
 
-Normalize each available daily activity metric against its target, allowing up to 120% credit:
+Home opens a dedicated chat with [Sarvam-105B via the Node server](server.mjs). The coach can explain expiration, suggest a manageable next activity or draft a gym schedule. The model does not calculate awards or write workouts. Scoring and tracking work without a Sarvam request.
 
-- `s_steps = min(1.2, steps / 10000)`
-- `s_cal = min(1.2, active_kcal / 600)`
-- `s_dist = min(1.2, distance_km / 8.0)`
+The app sends up to ten recent chat messages. Personalization starts off. When enabled, it attaches available steps, active calories, walking/running distance and full Stat Points. It excludes routes, weight, height, sleep and the partial score. The local HTTP server is a development tool. Add HTTPS, authentication and per-account rate limits before hosting it for public access.
 
-Use the component table weights: Steps 40%, Active Calories 35%, and Distance 15%. The activity base is capped at 900 points, leaving room for a separate weight-trend modifier of up to ±100 points:
+## Data boundaries
 
-`Base = clamp(1000 * (0.40*s_steps + 0.35*s_cal + 0.15*s_dist), 0, 900)`
+| Record | Persistence and access |
+| --- | --- |
+| Identity | Supabase Auth manages email, password and Google identity. Credentials stay out of the public profile. |
+| Profile | Signed-in users can read profiles. Database ownership policies restrict inserts and edits to the account holder. Photos use a public bucket with owner-specific upload paths. |
+| Workout and route | [Activity history](mobile/src/activityHistory.ts) saves locally first. Private Supabase rows use the account ID and workout ID together. Owner-only read and insert policies protect these records. Duplicate uploads are ignored. |
+| Pending sync | Foregrounding the app or signing in merges local history and cloud workouts, then retries missing uploads. Unassigned legacy history stays separate. |
+| Health and preferences | Daily full awards and dark appearance are stored locally by account. Phone permissions and the underlying Apple Health store belong to the device. Signing out does not revoke iOS permissions. |
 
-Then apply the bounded weight trend modifier from -100 to +100:
+## Interface guidelines
 
-- Smooth weigh-ins with `EMA_t = 0.2*weight_t + 0.8*EMA_(t-1)`.
-- Maintain/general fitness: small reward near the recent baseline, mild adjustment for sharp changes.
-- Lose/gain goal: reward progress toward the target; cap the modifier at ±100.
-- No goal: modifier is 0.
-- Height and weight calibrate calorie/distance expectations; they must not impose a raw penalty for body size.
+- Use the system font and a clear reading order. Place the balance above daily metrics, and keep the monthly activity count above the picker.
+- Keep the four icon positions stable, allow for safe areas and use at least 44 pt touch targets. The Friends slot is reserved. The coach and sign-in flow hide the tab bar.
+- Use forest green, slate neutrals and a light or dark canvas. Keep text legible over translucent cards, use restrained shadows for separation and prefer 16 pt corners for controls.
+- Give immediate press feedback with interruptible springs. Respect Reduce Motion and preserve the text and controls needed to finish an activity without animation.
+- Allow scrolling and reflow at large type sizes. Use a wider metric grid where space allows. Test on a small iPhone before widening the layout to tablets.
 
-Compute `RawDayScore = clamp(Base + modifier, 0, 1000)`. Smooth the displayed score using the provided formula:
+## Next milestones
 
-`StatPoints_t = clamp(round(0.7*StatPoints_(t-1) + 0.3*RawDayScore_t), 0, 1000)`
+1. **Friends and competition.** Search by unique code, send an invitation and require acceptance. Let users opt into additional shared metrics and revoke sharing. Compare the two rolling balances and changes over a day, week or month. Show missing data distinctly from zero. Keep workout coordinates and body measurements private.
+2. **Trustworthy score history.** Store dated full awards with explicit time zones and validate scores before ranking users. Today the phone calculates and supplies the profile balance. A profile value alone cannot reproduce a graph or establish a fair leaderboard.
+3. **Health and platform support.** Validate native HealthKit permissions on a physical device. Add optional weekly weight reminders and goal-based smoothing only after defining a neutral no-goal path. Evaluate Android Health Connect and watch data via the phone's health store.
+4. **More useful Sarvam workflows.** Explore speech recognition for workout goals, spoken coaching and translation for Indian languages. Measure completion rates and API cost before adding each feature. Chat is the current integration.
 
-For example, 8,000 steps, 300 active calories, and 4 km normalize to 0.8, 0.5, and 0.5. With no weight modifier, the base/raw score is `1000 * (0.40*0.8 + 0.35*0.5 + 0.15*0.5) = 570`. If the previous displayed score was 500, the smoothed score is `round(0.70*500 + 0.30*570) = 521`.
+## Release checks
 
-For a zero-activity day, the source material offers either a previous-score decay of 0.75 or a gentler 0.9. This policy remains undecided and should be validated with users before implementation. Treat a missing/inaccessible data day differently from a confirmed zero-activity day; do not penalize data the app could not read.
-
-**Formula source mismatch:** the screenshot's component table says Steps 40%, Active Calories 35%, and Distance 15%, with a separate weight trend modifier of ±10% (±100 points). The later Step B equation instead says 45%, 35%, and 20%, and then also applies the ±100 modifier. This plan and the current code follow the table interpretation: 40/35/15 activity points plus the bounded weight modifier. Keep that formula consistent in UI/help text.
-
-**Current implementation gap:** `calculateStatPoints` applies the activity weights, caps, supplied modifier, and optional previous-score smoothing. The Home integration currently supplies modifier `0` and `previous = null`; it therefore does not yet calculate the weight trend or preserve/smooth score history. Friend comparisons and consent-based sharing are planned for the Friends stage and are not implemented.
-
-**Deliverable:** a deterministic scoring function with examples, caps, missing-data handling, and tests against hand-calculated cases; then connect persisted daily scores and opt-in friend comparisons.
-
-### 6. Build Home and progress views
-
-Show steps, distance, active calories, available sleep/heart-rate summaries, daily Stat Points, and data freshness. Render the activity calendar from saved/synced activity records. Explain which inputs contributed to today's score and let users inspect daily history. Keep health insights informational rather than diagnostic.
-
-**Deliverable:** Home dashboard and calendar backed by real daily records.
-
-### 7. Build Friends and comparison history
-
-Add friend discovery/invites and privacy controls. Let users choose which metrics to share, with Stat Points as the default shared measure and other metrics hidden unless enabled. Provide controls to change or revoke sharing. Graph current totals and historical daily scores, with day/week/month ranges and clear date boundaries. Decide how to handle users in different time zones and friends who have not shared data.
-
-**Deliverable:** friend list, consent-based score sharing, comparison graph, and range selector.
-
-### 8. Add Sarvam features where they fit
-
-Use the existing Sarvam API key only on the server; never ship it in the mobile app. Keep scoring and health aggregation as ordinary app logic. Possible useful product integrations:
-
-- **Chat completion:** turn a user's goal into a short, realistic workout or first-step suggestion.
-- **Speech to text:** let a user log a workout or goal by voice.
-- **Text to speech:** read a short plan or encouragement aloud.
-- **Translation:** offer prompts and app-generated coaching in selected Indian languages.
-
-Call AI only when the user asks for coaching, voice input, or translation. Do not send raw health history unless the feature needs it and the user has agreed. Store the minimum needed and label generated advice as general guidance.
-
-**Deliverable:** one user-facing flow that combines relevant Sarvam products, with API usage and errors handled in the backend.
-
-### 9. Secure, test, and prepare a demo
-
-Use authentication and server-side access control for friend data. Encrypt traffic, protect stored health data, provide delete/disconnect controls, and avoid logging secrets or sensitive health payloads. Test permission denial, revoked permissions, offline use, duplicate sources, missing metrics, time-zone boundaries, score caps, and device differences. Prepare demo accounts/data so the hackathon demo does not depend on a particular watch being connected.
-
-**Deliverable:** a tested mobile demo with clear permission prompts and a fallback when health data is unavailable.
-
-### 10. Share the project through GitHub
-
-Create or use a GitHub repository for the competition submission. Commit the app source and setup instructions, but keep `.env` and local installed packages out of Git. `.env` is already listed in `.gitignore`; verify it remains ignored before the first push. Document how judges can create their own local `.env` and run the project without exposing the developer's API key. Add a short demo guide and screenshots/video if the competition asks for them.
-
-**Deliverable:** a GitHub repository that can be cloned and run with a separately supplied API key.
-
-## Decisions still needed
-
-1. iOS, Android, or both for the hackathon demo?
-2. Which app framework or starter project will we use?
-3. Which activity types should launch in the first version?
-4. Should the source's zero-activity decay be 0.75 or the gentler 0.9?
-5. Which health metrics should users be able to share with friends, and should any require extra confirmation?
-6. Which languages should the first Sarvam-powered flow support?
-
+| Test | Expected result |
+| --- | --- |
+| Fresh email sign-up, first login, restart | Confirmation leads to setup. A saved profile returns to Home. |
+| Sign out, switch accounts, sign back in | No fitness tabs while signed out. Workouts and preferences follow the selected account. |
+| Save offline, reconnect and reopen | The workout appears once locally and once in the owner's cloud history. |
+| Stop at 59 seconds, then continue to 60 | The warning preserves the session. After 60 active seconds it can be saved. |
+| Record a walk, pause, resume and reopen History | The route omits the paused interval. Denying location still permits a timed workout. |
+| Repeated sync, month boundary and seven-day expiry | No duplicate award. Exactly the original award expires, including across months. |
+| Expo Go and native iOS build | Expo Go labels the subtotal. Verify full scores, permission handling and Google return on a development build. |
+| Coach with personalization off and on | Verify the allowed fields and confirm that the Sarvam key stays on the server. |

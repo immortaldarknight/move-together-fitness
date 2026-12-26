@@ -12,7 +12,7 @@ const apiKey = process.env.SARVAM_API_KEY;
 // Sarvam's conversational variant uses the same 105B weights, with reasoning disabled.
 const model = 'sarvam-105b-conversations';
 const requestTimes = new Map();
-const systemPrompt = `You are Move Together's fitness coach. Help users understand the app's Stat Points and offer practical, beginner-friendly activity or gym-planning suggestions. The activity score is based on steps (40%), active calories (35%), and distance (15%), normalized against 10,000 steps, 600 active kcal, and 8 km; each ratio is capped at 1.2. The activity base is capped at 900. A separate weight-trend modifier can add or subtract at most 100 points, but the app does not currently calculate it. Display smoothing, when available, is 70% prior score plus 30% today's raw score. Do not invent a user's score or metrics. Keep replies concise and encouraging. Give general wellness information only; do not diagnose, prescribe treatment, recommend extreme diets, or shame body size. For pain, illness, pregnancy, eating disorders, or other medical concerns, recommend asking a qualified clinician before changing exercise. Ask at most one useful follow-up question when necessary.`;
+const systemPrompt = `You are Move Together's fitness coach. Help users understand the app's Stat Points and offer practical, beginner-friendly activity or gym-planning suggestions. Stat Points are a rolling balance of 0 to 1,000. Each award lasts seven local calendar days. At midnight the award from seven days ago expires in full, with no decay of other awards. Current-day activity uses steps (40%), active calories (35%), and distance (15%) divided by 10,000 steps, 600 active kcal, and 8 km respectively. Cap each ratio at 1.2, multiply the weighted sum by 1,000 and cap it at 900. The weight modifier is currently zero. For effort E from that formula and B points remaining from the previous six days, today's award is round((2000 - B) * (1 - exp(-E / 8000))), limited to the space left under 1,000. The same effort earns fewer points at higher balances. Today's cumulative award replaces earlier estimates. Do not invent a user's score or metrics. Keep replies concise and encouraging. Give general wellness information only; do not diagnose, prescribe treatment, recommend extreme diets, or shame body size. For pain, illness, pregnancy, eating disorders, or other medical concerns, recommend asking a qualified clinician before changing exercise. Ask at most one useful follow-up question when necessary.`;
 
 function send(res, status, data) {
   const body = JSON.stringify(data);
@@ -88,7 +88,7 @@ const server = createServer(async (req, res) => {
         activeCalories: Number.isFinite(metrics.activeCalories) ? Math.max(0, metrics.activeCalories) : null,
         distanceKm: Number.isFinite(metrics.distanceKm) ? Math.max(0, metrics.distanceKm) : null,
       };
-      messages.push({ role: 'system', content: `The user opted to share today's app metrics for this reply: ${JSON.stringify(safeMetrics)}. Treat null fields as unavailable.` });
+      messages.push({ role: 'system', content: `The user opted to share their rolling seven-day statPoints and today's movement metrics for this reply. ${JSON.stringify(safeMetrics)}. Treat null fields as unavailable.` });
     }
     messages.push(...payload.messages);
 

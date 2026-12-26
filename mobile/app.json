@@ -10,7 +10,7 @@
       [
         "expo-sensors",
         {
-          "motionPermission": "Allow Move Together to read step counts for your daily activity score."
+          "motionPermission": "Allow Move Together to read step counts for your activity trends."
         }
       ],
       [
@@ -22,7 +22,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Move Together uses your location during a workout to measure distance and speed. Your route is not saved."
+          "locationWhenInUsePermission": "Move Together uses location during outdoor workouts to measure distance and speed. Saved routes stay on this device and sync privately to your account."
         }
       ],
       "expo-web-browser"

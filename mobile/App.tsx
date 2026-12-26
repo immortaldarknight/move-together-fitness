@@ -1,22 +1,26 @@
 import React from 'react';
 import { useEffect, useState } from 'react';
-import { ScrollView, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, AppState, ScrollView, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Pedometer } from 'expo-sensors';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { MotionPressable } from './src/MotionPressable';
 import BottomTabBar, { type BottomTab } from './src/BottomTabBar';
-import { calculateStatPoints } from './src/statPoints';
+import { dayNumber, healthEarnings, rollingPoints, workoutEarnings, type Earnings } from './src/statPoints';
 import { readHealthKitData } from './src/healthKit';
 import type { HealthKitData } from './src/healthKit';
 import ActivityScreen from './src/ActivityScreen';
 import CoachScreen from './src/CoachScreen';
-import ProfileScreen from './src/ProfileScreen';
+import ProfileScreen, { ProfileGate, type Profile } from './src/ProfileScreen';
+import { AccountGate } from './src/AccountGate';
+import { supabase } from './src/supabase';
 import StatPointsGauge from './src/StatPointsGauge';
-import { ThemeProvider, useAppTheme } from './src/AppTheme';
-import { ACTIVITY_OPTIONS, loadActivityHistory, saveActivityRecord } from './src/activityHistory';
+import { darkColors, darkStyles, metricShadows, ThemeProvider, useAppTheme } from './src/AppTheme';
+import MonthActivityCalendar from './src/MonthActivityCalendar';
+import { loadActivityHistory, saveActivityRecord, syncActivities, uploadActivities } from './src/activityHistory';
 import type { ActivityRecord } from './src/activityHistory';
 
 type StepState = 'not-connected' | 'loading' | 'connected' | 'unavailable' | 'denied' | 'error';
@@ -35,9 +39,19 @@ function startOfToday() {
   return start;
 }
 
-const todayHeading = new Date().toLocaleDateString(undefined, {
-  weekday: 'long', month: 'long', day: 'numeric',
-}).toUpperCase();
+function useToday() {
+  const [today, setToday] = useState(startOfToday);
+  useEffect(() => {
+    const update = () => setToday(startOfToday());
+    const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+    const timer = setTimeout(update, Math.max(1, tomorrow.getTime() - Date.now()));
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') update();
+    });
+    return () => { clearTimeout(timer); subscription.remove(); };
+  }, [today]);
+  return today;
+}
 
 function useTodaySteps() {
   const [steps, setSteps] = useState<number | null>(null);
@@ -100,52 +114,55 @@ function useTodaySteps() {
   return { steps, week, state, connect };
 }
 
-function Metric({ label, value, unit, progress, onPress, wide, featured = false, isDark }: { label: string; value: string; unit: string; progress: number; onPress?: () => void; wide: boolean; featured?: boolean; isDark: boolean }) {
+type MetricProps = {
+  label: string;
+  value: string;
+  unit: string;
+  progress?: number;
+  onPress?: () => void;
+  columns: number;
+  featured?: boolean;
+  spanRow?: boolean;
+};
+
+function Metric({ label, value, unit, progress, onPress, columns, featured, spanRow }: MetricProps) {
+  const { isDark } = useAppTheme();
+  const full = columns === 1 || (columns === 2 && (featured || spanRow));
   return (
-    <MotionPressable style={[styles.metricCard, wide && styles.metricCardWide, featured && styles.metricCardFeatured, isDark && styles.metricCardDark]} onPress={onPress} disabled={!onPress} accessibilityRole={onPress ? 'button' : undefined}>
-      <BlurView intensity={22} tint={isDark ? 'dark' : 'light'} style={styles.metricGlass} />
-      <View pointerEvents="none" style={[styles.metricGlassHighlight, isDark && styles.metricGlassHighlightDark]} />
+    <MotionPressable
+      motion={full ? 'card' : 'button'}
+      style={[
+        styles.metricCard,
+        columns === 3 && styles.metricThird,
+        full && styles.metricFull,
+        featured && styles.metricCardFeatured,
+        isDark && styles.metricCardDark,
+        isDark ? metricShadows.dark : metricShadows.light,
+      ]}
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
+    >
+      <View pointerEvents="none" style={styles.metricGlass}>
+        <BlurView intensity={18} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+        <View style={[styles.metricTint, isDark && styles.metricTintDark]} />
+      </View>
       <View style={[styles.metricContent, featured && styles.metricContentFeatured]}>
         <View style={styles.metricHeading}>
-          <Text style={[styles.metricLabel, styles.metricLabelFlex, isDark && styles.secondaryDark]} numberOfLines={1}>{label}</Text>
-          {onPress && <Ionicons name="chevron-forward" size={20} color="#315D46" accessibilityElementsHidden />}
+          <Text style={[styles.metricLabel, styles.metricLabelFlex, isDark && styles.secondaryDark]}>{label}</Text>
+          {onPress && <Ionicons name="chevron-forward" size={17} color={isDark ? darkColors.accent : '#315D46'} accessibilityElementsHidden />}
         </View>
-        <Text style={[styles.metricValue, featured && styles.metricValueFeatured, isDark && styles.textDark]}>{value}<Text style={[styles.metricUnit, isDark && styles.secondaryDark]}> {unit}</Text></Text>
-        <View style={styles.track}><View style={[styles.fill, { width: `${Math.min(progress, 100)}%` }]} /></View>
+        <View style={styles.metricReading}>
+          <Text style={[styles.metricValue, featured && styles.metricValueFeatured, isDark && styles.textDark]}>{value}</Text>
+          <Text style={[styles.metricUnit, isDark && styles.secondaryDark]}>{unit}</Text>
+        </View>
+        {progress != null && (
+          <View style={[styles.track, isDark && styles.trackDark]}>
+            <View style={[styles.fill, isDark && styles.fillDark, { width: `${Math.min(progress, 100)}%` }]} />
+          </View>
+        )}
       </View>
     </MotionPressable>
-  );
-}
-
-function MonthActivityCalendar({ history, isDark }: { history: ActivityRecord[]; isDark: boolean }) {
-  const current = new Date();
-  const first = new Date(current.getFullYear(), current.getMonth(), 1);
-  const daysInMonth = new Date(current.getFullYear(), current.getMonth() + 1, 0).getDate();
-  const cells = [...Array(first.getDay()).fill(null), ...Array.from({ length: daysInMonth }, (_, index) => index + 1)];
-  const activitiesByDay = new Map<string, ActivityRecord[]>();
-  history.forEach((record) => {
-    const date = new Date(record.startedAt);
-    if (date.getFullYear() !== current.getFullYear() || date.getMonth() !== current.getMonth()) return;
-    const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-    activitiesByDay.set(key, [...(activitiesByDay.get(key) ?? []), record]);
-  });
-
-  return (
-    <View style={[styles.calendarCard, isDark && styles.surfaceDark]}>
-      <Text style={[styles.calendarMonth, isDark && styles.textDark]}>{current.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</Text>
-      <View style={styles.calendarGrid}>
-        {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day, index) => <Text key={`${day}-${index}`} style={styles.calendarWeekday}>{day}</Text>)}
-        {cells.map((day, index) => {
-          if (day === null) return <View key={`empty-${index}`} style={styles.calendarDay} />;
-          const key = `${current.getFullYear()}-${current.getMonth()}-${day}`;
-          const items = activitiesByDay.get(key) ?? [];
-          return <View key={key} style={[styles.calendarDay, day === current.getDate() && styles.calendarToday]}>
-            <Text style={[styles.calendarDate, isDark && styles.secondaryDark]}>{day}</Text>
-            <View style={styles.calendarIcons}>{[...new Set(items.map((item) => item.type))].slice(0, 3).map((type) => <Text key={type} style={styles.calendarIcon}>{ACTIVITY_OPTIONS.find((option) => option.type === type)?.icon}</Text>)}</View>
-          </View>;
-        })}
-      </View>
-    </View>
   );
 }
 
@@ -182,14 +199,14 @@ function StepsDetailScreen({
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <ScrollView contentContainerStyle={styles.detailPage}>
         <MotionPressable onPress={onBack} style={styles.backButton} accessibilityRole="button">
-          <Text style={styles.backText}>‹  Home</Text>
+          <Text style={[styles.backText, isDark && styles.accentDark]}>‹  Home</Text>
         </MotionPressable>
         <Text style={[styles.eyebrow, isDark && styles.secondaryDark]}>ACTIVITY DETAIL</Text>
         <Text style={[styles.detailTitle, isDark && styles.textDark]}>Steps</Text>
         <Text style={[styles.detailSubtitle, isDark && styles.secondaryDark]}>Your movement over the last seven days</Text>
 
         <View style={styles.todayCard}>
-          <Text style={styles.metricLabel}>TODAY</Text>
+          <Text style={[styles.metricLabel, styles.todayLabel]}>TODAY</Text>
           <Text style={styles.todaySteps}>{steps === null ? '—' : Math.round(steps).toLocaleString()}</Text>
           <Text style={styles.todayCaption}>steps · today is still in progress</Text>
         </View>
@@ -212,19 +229,19 @@ function StepsDetailScreen({
                 const height = maxSteps === 0 ? 3 : Math.max(3, (day.steps / maxSteps) * 112);
                 return <View key={day.date.toISOString()} style={styles.chartColumn}>
                   <Text style={[styles.barValue, isDark && styles.secondaryDark]}>{day.steps >= 1000 ? `${(day.steps / 1000).toFixed(1)}k` : day.steps}</Text>
-                  <View style={styles.barTrack}><View style={[styles.bar, { height }]} /></View>
+                  <View style={[styles.barTrack, isDark && styles.trackDark]}><View style={[styles.bar, isDark && styles.fillDark, { height }]} /></View>
                   <Text style={[styles.barLabel, isDark && styles.secondaryDark]}>{index === 6 ? 'Today' : day.date.toLocaleDateString(undefined, { weekday: 'short' })}</Text>
                 </View>;
               })}
             </View>
-            <Text style={styles.chartFootnote}>Today’s count may increase as you move.</Text>
-            <View style={styles.statGrid}>
-              <View style={styles.statItem}><Text style={styles.statLabel}>MAX</Text><Text style={styles.statValue}>{maxSteps.toLocaleString()}</Text></View>
-              <View style={styles.statItem}><Text style={styles.statLabel}>MIN</Text><Text style={styles.statValue}>{minSteps.toLocaleString()}</Text></View>
-              <View style={styles.statItem}><Text style={styles.statLabel}>MEAN</Text><Text style={styles.statValue}>{meanSteps.toLocaleString()}</Text></View>
-              <View style={styles.statItem}><Text style={styles.statLabel}>CHANGE</Text><Text style={styles.statValue}>{growth}</Text></View>
+            <Text style={[styles.chartFootnote, isDark && styles.secondaryDark]}>Today’s count may increase as you move.</Text>
+            <View style={[styles.statGrid, isDark && styles.statGridDark]}>
+              <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>MAX</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{maxSteps.toLocaleString()}</Text></View>
+              <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>MIN</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{minSteps.toLocaleString()}</Text></View>
+              <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>MEAN</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{meanSteps.toLocaleString()}</Text></View>
+              <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>CHANGE</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{growth}</Text></View>
             </View>
-            <Text style={styles.changeFootnote}>Change compares the first day with today.</Text>
+            <Text style={[styles.changeFootnote, isDark && styles.secondaryDark]}>Change compares the first day with today.</Text>
           </View>
         ) : (
           <View style={[styles.connectCard, isDark && styles.surfaceDark]}>
@@ -255,7 +272,7 @@ function HealthMetricDetailScreen({
 }) {
   const { isDark } = useAppTheme();
   const info = detailMetricInfo[metric];
-  const days = data?.days ?? [];
+  const days = data?.days.slice(-7) ?? [];
   const values = days.map((day) => day[metric]);
   const availableValues = values.filter((value): value is number => value !== null);
   const latestValue = values[values.length - 1] ?? null;
@@ -280,13 +297,13 @@ function HealthMetricDetailScreen({
     <SafeAreaView style={[styles.safe, isDark && styles.safeDark]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <ScrollView contentContainerStyle={styles.detailPage}>
-        <MotionPressable onPress={onBack} style={styles.backButton} accessibilityRole="button"><Text style={styles.backText}>‹  Home</Text></MotionPressable>
+        <MotionPressable onPress={onBack} style={styles.backButton} accessibilityRole="button"><Text style={[styles.backText, isDark && styles.accentDark]}>‹  Home</Text></MotionPressable>
         <Text style={[styles.eyebrow, isDark && styles.secondaryDark]}>ACTIVITY DETAIL</Text>
         <Text style={[styles.detailTitle, isDark && styles.textDark]}>{info.title}</Text>
         <Text style={[styles.detailSubtitle, isDark && styles.secondaryDark]}>Your {info.label} over the last seven days</Text>
 
         <View style={styles.todayCard}>
-          <Text style={styles.metricLabel}>{metric === 'sleepHours' ? 'LAST NIGHT' : 'TODAY'}</Text>
+          <Text style={[styles.metricLabel, styles.todayLabel]}>{metric === 'sleepHours' ? 'LAST NIGHT' : 'TODAY'}</Text>
           <Text style={styles.todaySteps}>{latestValue === null ? '—' : formatValue(latestValue)}</Text>
           <Text style={styles.todayCaption}>{metric === 'sleepHours' ? 'hours asleep' : `${info.unit} · today is still in progress`}</Text>
         </View>
@@ -304,20 +321,20 @@ function HealthMetricDetailScreen({
                   const value = day[metric];
                   const height = value === null || max === null || max === 0 ? 3 : Math.max(3, (value / max) * 112);
                   return <View key={day.date.toISOString()} style={styles.chartColumn}>
-                    <Text style={styles.barValue}>{value === null ? '—' : value >= 1000 ? `${(value / 1000).toFixed(1)}k` : value.toFixed(metric === 'distanceKm' || metric === 'sleepHours' ? 1 : 0)}</Text>
-                    <View style={styles.barTrack}><View style={[styles.bar, { height }]} /></View>
-                    <Text style={styles.barLabel}>{index === days.length - 1 ? 'Today' : day.date.toLocaleDateString(undefined, { weekday: 'short' })}</Text>
+                    <Text style={[styles.barValue, isDark && styles.secondaryDark]}>{value === null ? '—' : value >= 1000 ? `${(value / 1000).toFixed(1)}k` : value.toFixed(metric === 'distanceKm' || metric === 'sleepHours' ? 1 : 0)}</Text>
+                    <View style={[styles.barTrack, isDark && styles.trackDark]}><View style={[styles.bar, isDark && styles.fillDark, { height }]} /></View>
+                    <Text style={[styles.barLabel, isDark && styles.secondaryDark]}>{index === days.length - 1 ? 'Today' : day.date.toLocaleDateString(undefined, { weekday: 'short' })}</Text>
                   </View>;
                 })}
               </View>
-              <Text style={styles.chartFootnote}>Today’s value may change as the day continues.</Text>
-              <View style={styles.statGrid}>
-                <View style={styles.statItem}><Text style={styles.statLabel}>MAX</Text><Text style={styles.statValue}>{max === null ? '—' : formatValue(max)}</Text></View>
-                <View style={styles.statItem}><Text style={styles.statLabel}>MIN</Text><Text style={styles.statValue}>{min === null ? '—' : formatValue(min)}</Text></View>
-                <View style={styles.statItem}><Text style={styles.statLabel}>MEAN</Text><Text style={styles.statValue}>{mean === null ? '—' : formatValue(mean)}</Text></View>
-                <View style={styles.statItem}><Text style={styles.statLabel}>CHANGE</Text><Text style={styles.statValue}>{change}</Text></View>
+              <Text style={[styles.chartFootnote, isDark && styles.secondaryDark]}>Today’s value may change as the day continues.</Text>
+              <View style={[styles.statGrid, isDark && styles.statGridDark]}>
+                <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>MAX</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{max === null ? '—' : formatValue(max)}</Text></View>
+                <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>MIN</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{min === null ? '—' : formatValue(min)}</Text></View>
+                <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>MEAN</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{mean === null ? '—' : formatValue(mean)}</Text></View>
+                <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>CHANGE</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{change}</Text></View>
               </View>
-              <Text style={styles.changeFootnote}>Change compares the first and latest available days. Units: {info.unit}.</Text>
+              <Text style={[styles.changeFootnote, isDark && styles.secondaryDark]}>Change compares the first and latest available days. Units: {info.unit}.</Text>
             </View>
           </>
         ) : (
@@ -333,34 +350,114 @@ function HealthMetricDetailScreen({
 }
 
 export default function App() {
-  return <SafeAreaProvider><ThemeProvider><AppContent /></ThemeProvider></SafeAreaProvider>;
+  return (
+    <SafeAreaProvider>
+      <AccountGate>{session => (
+        <ThemeProvider userId={session.user.id}>
+          <ProfileGate session={session}>{account => <AppContent {...account} />}</ProfileGate>
+        </ThemeProvider>
+      )}</AccountGate>
+    </SafeAreaProvider>
+  );
 }
 
-function AppContent() {
+function useEarnings(history: ActivityRecord[], health: HealthKitData | null, userId: string) {
+  const earningsKey = 'move-together.health-earnings.v1:' + userId;
+  const [saved, setSaved] = useState<Earnings | null>(null);
+  useEffect(() => {
+    AsyncStorage.getItem(earningsKey).then(value => {
+      setSaved(value ? JSON.parse(value) : {});
+    }).catch(() => setSaved({}));
+  }, []);
+  useEffect(() => {
+    if (!health || !saved) return;
+    const updated = healthEarnings(health.days, saved);
+    if (Object.keys(updated).every(key => updated[Number(key)] === saved[Number(key)])) return;
+    setSaved(updated);
+    void AsyncStorage.setItem(earningsKey, JSON.stringify(updated)).catch(() => {});
+  }, [health, saved]);
+  const local = React.useMemo(() => workoutEarnings(history), [history]);
+  const partial = !saved || Object.keys(saved).length === 0;
+  return { ledger: partial ? local : saved, partial };
+}
+
+function mergeHistory(current: ActivityRecord[], incoming: ActivityRecord[]) {
+  const byId = new Map([...current, ...incoming].map(item => [item.id, item]));
+  return [...byId.values()].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+function AppContent({ profile, onSaved }: { profile: Profile; onSaved: (p: Profile) => void }) {
   const { isDark } = useAppTheme();
-  const { width: screenWidth } = useWindowDimensions();
+  const { width: screenWidth, fontScale } = useWindowDimensions();
   const wideLayout = screenWidth >= 760;
+  const availableWidth = (Math.min(900, screenWidth) - 44) / Math.max(1, fontScale);
+  const metricColumns = wideLayout && availableWidth >= 540 ? 3 : availableWidth >= 324 ? 2 : 1;
   const [activeTab, setActiveTab] = useState<BottomTab>('Home');
   const [activityHistory, setActivityHistory] = useState<ActivityRecord[]>([]);
+  const today = useToday();
+  const todayHeading = today.toLocaleDateString(undefined, {
+    weekday: 'long', month: 'long', day: 'numeric',
+  }).toUpperCase();
+  const monthHistory = React.useMemo(() => activityHistory.filter(record => {
+    const start = new Date(record.startedAt);
+    return start.getFullYear() === today.getFullYear() && start.getMonth() === today.getMonth();
+  }), [activityHistory, today]);
   const { steps, week, state, connect } = useTodaySteps();
   const [showStepsDetail, setShowStepsDetail] = useState(false);
   const [showCoach, setShowCoach] = useState(false);
   const [selectedMetric, setSelectedMetric] = useState<DetailMetricKey | null>(null);
   const [healthKitState, setHealthKitState] = useState<HealthKitState>('not-connected');
   const [healthData, setHealthData] = useState<HealthKitData | null>(null);
-  useEffect(() => { loadActivityHistory().then(setActivityHistory); }, []);
-  const todayHealth = healthData?.days[healthData.days.length - 1];
+  useEffect(() => {
+    let live = true;
+    let syncing = false;
+    const sync = async () => {
+      if (syncing) return;
+      syncing = true;
+      try {
+        const merged = await syncActivities(profile.id);
+        if (live) setActivityHistory(current => mergeHistory(current, merged));
+      } catch {
+        // Keep the local account cache and retry on the next foreground event.
+      } finally { syncing = false; }
+    };
+    void loadActivityHistory(profile.id).then(history => {
+      if (live) setActivityHistory(current => mergeHistory(current, history));
+    }).catch(() => {}).finally(() => { if (live) void sync(); });
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') void sync(); });
+    return () => { live = false; listener.remove(); };
+  }, [profile.id]);
+  const todayHealth = healthData?.days.find(day => day.date.getTime() === today.getTime());
   const displayedSteps = todayHealth?.steps ?? steps;
   const stepsLabel = displayedSteps === null ? '—' : Math.round(displayedSteps).toLocaleString();
   const stepProgress = displayedSteps === null ? 0 : Math.min(100, (displayedSteps / 10_000) * 100);
-  const score = todayHealth?.steps != null && todayHealth.activeCalories != null && todayHealth.distanceKm != null
-    ? calculateStatPoints(null, {
-        steps: todayHealth.steps,
-        activeCalories: todayHealth.activeCalories,
-        distanceKm: todayHealth.distanceKm,
-        weightModifier: 0,
-      })
-    : null;
+  const { ledger, partial } = useEarnings(activityHistory, healthData, profile.id);
+  const weekScore = rollingPoints(ledger, dayNumber(today));
+  const score = weekScore.points;
+  useEffect(() => {
+    if (!supabase || partial || score == null || profile.stat_points === score) return;
+    void supabase.from('profiles').update({ stat_points: score }).eq('id', profile.id);
+  }, [profile.id, profile.stat_points, score, partial]);
+  const connected = healthKitState === 'connected';
+
+  useEffect(() => {
+    if (Constants.appOwnership === 'expo' || (!connected && (partial || healthKitState !== 'not-connected'))) return;
+    let active = true;
+    const refresh = () => {
+      void readHealthKitData(false).then(data => {
+        if (active) {
+          setHealthData(data);
+          setHealthKitState('connected');
+        }
+      }).catch(() => {});
+    };
+    const timer = setInterval(refresh, 5 * 60_000);
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') refresh();
+    });
+    if (!todayHealth) refresh();
+    return () => { active = false; clearInterval(timer); listener.remove(); };
+  }, [healthKitState, partial, today.getTime()]);
 
   const connectHealthKit = async () => {
     if (Constants.appOwnership === 'expo') {
@@ -380,25 +477,36 @@ function AppContent() {
   };
 
   const saveActivity = async (record: ActivityRecord) => {
-    const updated = await saveActivityRecord(record);
-    setActivityHistory(updated);
+    try {
+      const updated = await saveActivityRecord(profile.id, record);
+      setActivityHistory(current => mergeHistory(current, updated));
+    } catch {
+      Alert.alert('Workout could not be saved on this phone.');
+      return;
+    }
+    try {
+      await uploadActivities(profile.id, [record]);
+    } catch {
+      Alert.alert('Workout saved on this phone', 'Cloud backup will retry when you reopen the app.');
+    }
   };
   const handleTabPress = (tab: BottomTab) => {
     if (tab === 'Home' || tab === 'Activity' || tab === 'Profile') setActiveTab(tab);
   };
 
   if (activeTab === 'Profile') {
-    return <ProfileScreen score={score} onTabPress={handleTabPress} />;
+    return <ProfileScreen score={score} partial={partial} onTabPress={handleTabPress}
+      profile={profile} onSaved={onSaved} />;
   }
 
   if (activeTab === 'Activity') {
-    return <ActivityScreen history={activityHistory} onSave={saveActivity} activeTab="Activity" onTabPress={handleTabPress} />;
+    return <ActivityScreen history={monthHistory} today={today} onSave={saveActivity} activeTab="Activity" onTabPress={handleTabPress} />;
   }
 
   if (showCoach) {
     return <CoachScreen
       metrics={{
-        statPoints: score,
+        statPoints: partial ? null : score,
         steps: displayedSteps,
         activeCalories: todayHealth?.activeCalories ?? null,
         distanceKm: todayHealth?.distanceKm ?? null,
@@ -423,25 +531,28 @@ function AppContent() {
         </View>
 
         <View style={styles.scoreCard}>
-          <View style={styles.scoreTop}><Text style={styles.cardEyebrow}>DAILY SCORE</Text><Text style={styles.demoTag}>{score === null ? 'Waiting for data' : 'Updated today'}</Text></View>
+          <View style={styles.scoreTop}><Text style={styles.cardEyebrow}>LAST 7 DAYS</Text><Text style={styles.demoTag}>{score === null ? 'Waiting for data' : partial ? 'Workout subtotal' : connected ? 'Apple Health' : 'Last sync'}</Text></View>
           <StatPointsGauge value={score} light />
-          <Text style={styles.scoreHint}>{score === null ? 'Connect Apple Health for calories and distance to calculate your score.' : 'Today’s score uses steps, active calories, and distance.'}</Text>
+          <Text style={styles.scoreHint}>{score === null
+            ? 'Record a walk or connect Apple Health to start earning points.'
+            : `${weekScore.earned} earned today · ${weekScore.expired} expired\n${weekScore.expiresTomorrow} expire tomorrow`}</Text>
+          {partial && score != null && <Text style={styles.scoreHint}>Workout steps and distance only. Connect Apple Health for full Stat Points.</Text>}
         </View>
 
-        <MotionPressable style={[styles.coachCard, isDark && styles.coachCardDark]} onPress={() => setShowCoach(true)} accessibilityRole="button">
+        <MotionPressable motion="card" style={[styles.coachCard, isDark && styles.coachCardDark]} onPress={() => setShowCoach(true)} accessibilityRole="button">
           <View style={styles.coachIcon}><Ionicons name="sparkles" size={19} color="#315D46" /></View>
           <View style={styles.coachCopy}><Text style={[styles.coachTitle, isDark && styles.textDark]}>Your fitness coach</Text><Text style={[styles.coachSubtitle, isDark && styles.secondaryDark]}>Get Stat Points tips or plan a gym routine</Text></View>
-          <Ionicons name="chevron-forward" size={19} color="#567360" />
+          <Ionicons name="chevron-forward" size={19} color={isDark ? darkColors.accent : '#567360'} />
         </MotionPressable>
 
-        <View style={styles.sectionHeading}><Text style={[styles.sectionTitle, isDark && styles.textDark]}>Activity today</Text><Text style={[styles.sectionLink, isDark && styles.sectionLinkDark]}>iPhone steps</Text></View>
+        <View style={styles.sectionHeading}><Text style={[styles.sectionTitle, isDark && styles.textDark]}>Activity today</Text><Text style={[styles.sectionLink, isDark && styles.accentDark]}>iPhone steps</Text></View>
         <View style={styles.metrics}>
-          <Metric isDark={isDark} wide={wideLayout} featured label="Steps" value={stepsLabel} unit="steps" progress={stepProgress} onPress={() => setShowStepsDetail(true)} />
-          <Metric isDark={isDark} wide={wideLayout} label="Active calories" value={todayHealth?.activeCalories == null ? '—' : Math.round(todayHealth.activeCalories).toLocaleString()} unit={todayHealth?.activeCalories == null ? 'HealthKit needed' : 'kcal'} progress={todayHealth?.activeCalories == null ? 0 : Math.min(100, todayHealth.activeCalories / 6)} onPress={() => setSelectedMetric('activeCalories')} />
-          <Metric isDark={isDark} wide={wideLayout} label="Distance" value={todayHealth?.distanceKm == null ? '—' : todayHealth.distanceKm.toFixed(1)} unit={todayHealth?.distanceKm == null ? 'HealthKit needed' : 'km'} progress={todayHealth?.distanceKm == null ? 0 : todayHealth.distanceKm / 8 * 100} onPress={() => setSelectedMetric('distanceKm')} />
-          <Metric isDark={isDark} wide={wideLayout} label="Sleep" value={todayHealth?.sleepHours == null ? '—' : todayHealth.sleepHours.toFixed(1)} unit={todayHealth?.sleepHours == null ? 'HealthKit needed' : 'hrs'} progress={todayHealth?.sleepHours == null ? 0 : Math.min(100, todayHealth.sleepHours / 8 * 100)} onPress={() => setSelectedMetric('sleepHours')} />
-          <Metric isDark={isDark} wide={wideLayout} label="Weight" value={healthData?.weightKg == null ? '—' : healthData.weightKg.toFixed(1)} unit={healthData?.weightKg == null ? 'HealthKit needed' : 'kg'} progress={0} />
-          <Metric isDark={isDark} wide={wideLayout} label="Height" value={healthData?.heightCm == null ? '—' : Math.round(healthData.heightCm).toString()} unit={healthData?.heightCm == null ? 'HealthKit needed' : 'cm'} progress={0} />
+          <Metric columns={metricColumns} featured label="Steps" value={stepsLabel} unit="steps" progress={stepProgress} onPress={() => setShowStepsDetail(true)} />
+          <Metric columns={metricColumns} label="Active calories" value={todayHealth?.activeCalories == null ? '—' : Math.round(todayHealth.activeCalories).toLocaleString()} unit={todayHealth?.activeCalories == null ? 'HealthKit needed' : 'kcal'} progress={todayHealth?.activeCalories == null ? 0 : Math.min(100, todayHealth.activeCalories / 6)} onPress={() => setSelectedMetric('activeCalories')} />
+          <Metric columns={metricColumns} label="Distance" value={todayHealth?.distanceKm == null ? '—' : todayHealth.distanceKm.toFixed(1)} unit={todayHealth?.distanceKm == null ? 'HealthKit needed' : 'km'} progress={todayHealth?.distanceKm == null ? 0 : todayHealth.distanceKm / 8 * 100} onPress={() => setSelectedMetric('distanceKm')} />
+          <Metric columns={metricColumns} spanRow label="Sleep" value={todayHealth?.sleepHours == null ? '—' : todayHealth.sleepHours.toFixed(1)} unit={todayHealth?.sleepHours == null ? 'HealthKit needed' : 'hrs'} progress={todayHealth?.sleepHours == null ? 0 : Math.min(100, todayHealth.sleepHours / 8 * 100)} onPress={() => setSelectedMetric('sleepHours')} />
+          <Metric columns={metricColumns} label="Weight" value={healthData?.weightKg == null ? '—' : healthData.weightKg.toFixed(1)} unit={healthData?.weightKg == null ? 'HealthKit needed' : 'kg'} />
+          <Metric columns={metricColumns} label="Height" value={healthData?.heightCm == null ? '—' : Math.round(healthData.heightCm).toString()} unit={healthData?.heightCm == null ? 'HealthKit needed' : 'cm'} />
         </View>
 
         {healthKitState !== 'connected' && (
@@ -464,8 +575,8 @@ function AppContent() {
           </View>
         )}
 
-        <View style={styles.sectionHeading}><Text style={[styles.sectionTitle, isDark && styles.textDark]}>Activity calendar</Text><Text style={[styles.sectionLink, isDark && styles.sectionLinkDark]}>{activityHistory.length} logged</Text></View>
-        <MonthActivityCalendar history={activityHistory} isDark={isDark} />
+        <View style={styles.sectionHeading}><Text style={[styles.sectionTitle, isDark && styles.textDark]}>Activity calendar</Text><Text style={[styles.sectionLink, isDark && styles.accentDark]}>{monthHistory.length} logged</Text></View>
+        <MonthActivityCalendar key={today.getMonth()} history={activityHistory} current={today} ledger={ledger} partial={partial} />
         <Text style={[styles.note, isDark && styles.secondaryDark]}>Step counts can come from iPhone motion data. Apple Health may also provide activity and body measurements after the native build is installed.</Text>
       </ScrollView>
       <BottomTabBar activeTab="Home" onTabPress={handleTabPress} />
@@ -475,15 +586,16 @@ function AppContent() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#F2F5F2' },
-  safeDark: { backgroundColor: '#182720' }, surfaceDark: { backgroundColor: '#263930', borderColor: '#344B3C' }, textDark: { color: '#EFF6F0' }, secondaryDark: { color: '#B7C6BA' }, sectionLinkDark: { color: '#A8D6AE' },
+  ...darkStyles,
   page: { padding: 22, paddingBottom: 112 },
   pageWide: { width: '100%', maxWidth: 900, alignSelf: 'center' },
   detailPage: { padding: 22, paddingBottom: 112 },
   backButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingRight: 14, marginBottom: 18 },
   backText: { color: '#315D46', fontSize: 15, fontWeight: '600' },
   detailTitle: { color: '#1D2D28', fontSize: 32, fontWeight: '700', marginTop: 5 },
-  detailSubtitle: { color: '#68766F', fontSize: 15, marginTop: 5 },
+  detailSubtitle: { color: '#53675A', fontSize: 15, marginTop: 5 },
   todayCard: { backgroundColor: '#193C35', borderRadius: 16, padding: 22, marginTop: 22 },
+  todayLabel: { color: '#D4E2D9' },
   todaySteps: { color: '#FFFFFF', fontSize: 46, fontWeight: '700', marginTop: 10 },
   todayCaption: { color: '#D0E0D6', fontSize: 14, marginTop: 4 },
   moodCard: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#E5EFE7', borderRadius: 16, padding: 16, marginTop: 12 },
@@ -497,7 +609,7 @@ const styles = StyleSheet.create({
   avatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#E4EBE5', borderWidth: 1, borderColor: '#D4DED5', alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: '#315D46', fontSize: 18, fontWeight: '700' },
   scoreCard: { backgroundColor: '#193C35', borderRadius: 16, padding: 23, marginBottom: 26 },
-  scoreTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  scoreTop: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center' },
   cardEyebrow: { color: '#D4E2D9', fontSize: 12, letterSpacing: 0.8, fontWeight: '700' },
   demoTag: { color: '#274332', backgroundColor: '#C6DFC9', overflow: 'hidden', borderRadius: 8, paddingHorizontal: 9, paddingVertical: 5, fontSize: 10, fontWeight: '700' },
   score: { color: '#FFFFFF', fontSize: 50, fontWeight: '700', marginTop: 16 },
@@ -510,57 +622,56 @@ const styles = StyleSheet.create({
   coachIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#E5EFE7', alignItems: 'center', justifyContent: 'center' },
   coachCopy: { flex: 1 },
   coachTitle: { color: '#24342D', fontSize: 15, fontWeight: '700' },
-  coachSubtitle: { color: '#68766F', fontSize: 12, marginTop: 3 },
-  connectCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 18, marginTop: -10, marginBottom: 24, borderWidth: 1, borderColor: '#E0E7E1' },
+  coachSubtitle: { color: '#53675A', fontSize: 12, marginTop: 3 },
+  connectCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 18, marginTop: 14, marginBottom: 24, borderWidth: 1, borderColor: '#E0E7E1' },
   connectTitle: { color: '#24342D', fontSize: 16, fontWeight: '700' },
-  connectCopy: { color: '#66766D', fontSize: 14, lineHeight: 20, marginTop: 7 },
+  connectCopy: { color: '#53675A', fontSize: 14, lineHeight: 20, marginTop: 7 },
   connectButton: { alignSelf: 'flex-start', minHeight: 48, justifyContent: 'center', backgroundColor: '#315D46', borderRadius: 12, paddingHorizontal: 17, marginTop: 14 },
   connectButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
-  sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  sectionHeading: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   sectionTitle: { color: '#24342D', fontSize: 19, fontWeight: '700' },
   sectionLink: { color: '#315D46', fontSize: 13, fontWeight: '600' },
-  metrics: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginBottom: 25 },
-  metricCard: { width: '48%', minHeight: 112, backgroundColor: 'rgba(255,255,255,0.50)', borderRadius: 16, marginBottom: 13, borderWidth: 1, borderColor: 'rgba(255,255,255,0.96)', borderBottomColor: '#D8E2D9', shadowColor: '#254234', shadowOpacity: 0.14, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 5 },
-  metricCardDark: { backgroundColor: 'rgba(39,58,47,0.92)', borderColor: '#3A5040', borderBottomColor: '#425A48' },
-  metricCardWide: { width: '32%' },
-  metricCardFeatured: { width: '100%', minHeight: 132, backgroundColor: 'rgba(232,240,233,0.64)', borderColor: 'rgba(255,255,255,0.98)', borderBottomColor: '#C9D9CC', shadowOpacity: 0.17, shadowRadius: 16, shadowOffset: { width: 0, height: 7 }, elevation: 6 },
-  metricGlass: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: 16, overflow: 'hidden' },
-  metricGlassHighlight: { position: 'absolute', left: 1, right: 1, top: 1, height: 1, backgroundColor: 'rgba(255,255,255,0.95)' },
-  metricGlassHighlightDark: { backgroundColor: 'rgba(220,245,225,0.28)' },
-  metricContent: { padding: 15, flex: 1, justifyContent: 'space-between' },
-  metricContentFeatured: { padding: 19 },
-  metricLabel: { color: '#66766D', fontSize: 13, fontWeight: '600' },
-  metricLabelFlex: { flex: 1, marginRight: 4 },
-  metricHeading: { minHeight: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  metricValue: { color: '#1F3029', fontSize: 23, fontWeight: '700', marginTop: 9 },
-  metricValueFeatured: { fontSize: 31, marginTop: 11 },
-  metricUnit: { color: '#66766D', fontSize: 12, fontWeight: '500' },
-  track: { height: 5, borderRadius: 4, backgroundColor: '#E6ECE6', marginTop: 14 },
-  fill: { height: 5, borderRadius: 4, backgroundColor: '#6FA87C' },
+  metrics: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 16, marginBottom: 14 },
+  metricCard: {
+    width: '48%', minHeight: 112, borderRadius: 16, backgroundColor: 'rgba(249,252,250,0.78)',
+    borderWidth: 1, borderColor: '#DCE7DF', borderTopColor: '#FFFFFF', borderBottomColor: '#CBDCD0',
+  },
+  metricCardDark: { backgroundColor: 'rgba(45,68,56,0.8)', borderColor: '#496455', borderTopColor: '#658473', borderBottomColor: '#344F41' },
+  metricThird: { width: '32%' },
+  metricFull: { width: '100%' },
+  metricCardFeatured: { minHeight: 132, backgroundColor: 'rgba(222,243,229,0.84)' },
+  metricGlass: { ...StyleSheet.absoluteFill, borderRadius: 15, overflow: 'hidden' },
+  metricTint: { flex: 1, backgroundColor: 'rgba(255,255,255,0.36)', borderTopWidth: 1, borderTopColor: '#FFFFFF', borderRadius: 15 },
+  metricTintDark: { backgroundColor: 'rgba(46,71,59,0.82)', borderTopColor: 'rgba(226,255,236,0.16)' },
+  metricContent: { padding: 14, flex: 1, justifyContent: 'space-between' },
+  metricContentFeatured: { padding: 18 },
+  metricLabel: { color: '#506457', fontSize: 13, fontWeight: '600' },
+  metricLabelFlex: { flex: 1, marginRight: 3 },
+  metricHeading: { minHeight: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  metricReading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 5, marginTop: 8 },
+  metricValue: { color: '#1F3029', fontSize: 24, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  metricValueFeatured: { fontSize: 32 },
+  metricUnit: { color: '#506457', fontSize: 12, fontWeight: '500', flexShrink: 1 },
+  track: { height: 5, borderRadius: 4, backgroundColor: '#DDE8E0', marginTop: 14 },
+  trackDark: { backgroundColor: '#496355' },
+  fill: { height: 5, borderRadius: 4, backgroundColor: '#42805C' },
+  fillDark: { backgroundColor: '#98E5AF' },
   weekCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, flexDirection: 'row', justifyContent: 'space-between', borderWidth: 1, borderColor: '#E1E8E1' },
-  weekEmpty: { color: '#66766D', fontSize: 14, lineHeight: 20 },
-  calendarCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 14, borderWidth: 1, borderColor: '#E1E8E1' },
-  calendarMonth: { color: '#24342D', fontSize: 15, fontWeight: '700', marginBottom: 12 },
-  calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
-  calendarWeekday: { width: '14.28%', color: '#718077', fontSize: 11, textAlign: 'center', paddingVertical: 6, fontWeight: '700' },
-  calendarDay: { width: '14.28%', minHeight: 44, alignItems: 'center', paddingTop: 4, borderRadius: 8 },
-  calendarToday: { backgroundColor: '#E6F0E7' },
-  calendarDate: { color: '#42544A', fontSize: 11 },
-  calendarIcons: { flexDirection: 'row', gap: 1, marginTop: 2 },
-  calendarIcon: { fontSize: 10 },
+  weekEmpty: { color: '#53675A', fontSize: 14, lineHeight: 20 },
   chartCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 18, marginTop: 16, borderWidth: 1, borderColor: '#E1E8E1' },
   chartTitle: { color: '#24342D', fontSize: 18, fontWeight: '700' },
-  chart: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', height: 154, marginTop: 14 },
-  chartColumn: { alignItems: 'center', justifyContent: 'flex-end', flex: 1, height: '100%' },
-  barValue: { color: '#66766D', fontSize: 10, marginBottom: 4 },
+  chart: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', minHeight: 154, marginTop: 14 },
+  chartColumn: { alignItems: 'center', justifyContent: 'flex-end', flex: 1 },
+  barValue: { color: '#53675A', fontSize: 10, marginBottom: 4 },
   barTrack: { height: 112, width: 20, justifyContent: 'flex-end', backgroundColor: '#E6ECE6', borderRadius: 8, overflow: 'hidden' },
-  bar: { width: '100%', backgroundColor: '#78AD84', borderRadius: 8 },
-  barLabel: { color: '#66766D', fontSize: 10, marginTop: 5 },
-  chartFootnote: { color: '#718077', fontSize: 12, marginTop: 8 },
-  statGrid: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 18, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#E8EDE8' },
-  statItem: { flex: 1, alignItems: 'center' },
-  statLabel: { color: '#718077', fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
+  bar: { width: '100%', backgroundColor: '#48865D', borderRadius: 8 },
+  barLabel: { color: '#53675A', fontSize: 10, marginTop: 5 },
+  chartFootnote: { color: '#596C60', fontSize: 12, marginTop: 8 },
+  statGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, marginTop: 18, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#E8EDE8' },
+  statGridDark: { borderTopColor: darkColors.border },
+  statItem: { flexGrow: 1, flexBasis: '25%', minWidth: 58, alignItems: 'center' },
+  statLabel: { color: '#596C60', fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
   statValue: { color: '#24342D', fontSize: 13, fontWeight: '700', marginTop: 5 },
-  changeFootnote: { color: '#718077', fontSize: 12, marginTop: 10, textAlign: 'center' },
-  note: { color: '#718077', fontSize: 12, lineHeight: 18, marginTop: 14 },
+  changeFootnote: { color: '#596C60', fontSize: 12, marginTop: 10, textAlign: 'center' },
+  note: { color: '#596C60', fontSize: 12, lineHeight: 18, marginTop: 14 },
 });

@@ -1,95 +1,94 @@
 # Move Together
 
-**Move Together turns daily movement into Stat Points people can compare with friends.** The app is built around a simple idea: make progress visible, then make it more motivating through friendly competition.
+**Stat Points give you a reason to move today.** Your score counts the last seven days of activity, up to 1,000 points. Earn 10 points on Monday and those 10 drop out the following Monday. You can see what expires tomorrow, start a walk and check how much of the gap you closed.
 
-## The core idea: Stat Points
+Move Together is an iPhone-first fitness app for the **Stop Procrastinating** hackathon category. The aim is friendly competition without an unbeatable lifetime lead. A friend who starts this week can catch someone who started months ago.
 
-Each day, a user's movement contributes to a score from 0 to 1,000. The score combines steps, active calories, and distance, then can include a small weight-trend adjustment. Friends will be able to compare their Stat Points over time, see daily or weekly/monthly trends, and encourage one another. Sharing is intended to be opt-in, with Stat Points as the main comparison and other health metrics shared only when the user chooses.
+## How Stat Points work
 
-The scoring targets are 10,000 steps, 600 active calories, and 8 km. Each metric is normalized to its target and capped at 120% so one unusually large or faulty reading cannot dominate the score:
+The app weights steps at **40%**, active calories at **35%** and walking or running distance at **15%**. A **10% weight-trend adjustment** is reserved for a future opt-in feature and currently contributes zero. Sleep does not affect the score.
 
-```text
-Base = clamp(1000 × (0.40 × step ratio
-                  + 0.35 × calorie ratio
-                  + 0.15 × distance ratio), 0, 900)
-Raw day score = clamp(Base + weight-trend modifier, 0, 1000)
-Displayed score = round(0.70 × previous score + 0.30 × raw day score)
-```
+| Same effort, different starting balance | Points earned | New balance |
+| --- | ---: | ---: |
+| 1,000 steps starting at 0 | 10 | 10 |
+| 1,000 steps starting at 500 | 7 | 507 |
+| 1,000 steps starting at 800 | 6 | 806 |
 
-The weight-trend modifier is bounded from -100 to +100. Height and weight are meant to calibrate activity expectations, not penalize a person's body size. See [FITNESS_APP_PLAN.md](FITNESS_APP_PLAN.md) for the formulas, an example, and edge cases.
+These examples hold calories and distance at zero. The same activity earns fewer points as the balance rises. A new sync updates today's award without counting the same steps twice. See the [formula and worked examples](FITNESS_APP_PLAN.md#stat-points) or [scoring code](mobile/src/statPoints.ts).
 
-**Prototype status:** daily score calculation and a red-to-green semicircle score display are present on Home and Profile. The gauge uses a correctly sized arc and shows the score below it. The Profile screen supports email sign-in, Google OAuth, a unique public code, profile editing, interests, social links, and photo upload. Cloud profile data is active after the Supabase setup below. Friend search, score sharing, and comparison history are not implemented yet. The current Home score uses a zero weight modifier and does not yet smooth against saved prior scores. Dark appearance persists across app screens until the user switches it off in Profile settings.
+**Available now** — Home and Profile show a score gauge. The calendar shows points earned and expired, streaks, activity rings and personal records. Every profile has a unique code.
 
-## Run the mobile app
+**Planned for Friends** — Find someone by code, agree to share scores and compare seven-day balances on a history graph. The Friends icon is a placeholder in this build. There is no live leaderboard yet.
 
-### Requirements
+## A short demo
 
-- Node.js and npm
-- Expo Go on an iPhone for the current preview
-- Phone and computer on the same Wi-Fi network
+1. **Create an account.** Choose **Sign up with email**, set a password of at least eight characters, and confirm the newest email on the same phone. Pick a display name and optionally a photo. Returning users can log in with a password or continue with Google.
+2. **Record a walk.** Open **Activity**, select walking and confirm **Start**. Allow motion and foreground location for steps and a route. Keep the app open and walk for at least 60 active seconds. Pause time does not count.
+3. **Check the result.** Stop to see the summary. Tap the monthly count in Activity to reopen the workout and its map. On Home, select the date and switch the calendar to **Points**. A short walk can round to zero.
+4. **Ask the coach.** With the [local coach server](#run-the-sarvam-coach) running, open **Your fitness coach** and ask “What could I do in ten minutes to earn more Stat Points?” The app calculates the score locally. Sarvam explains it.
+5. **Test persistence.** Sign out from **Profile**. The welcome screen replaces the fitness tabs. Log back in to check your saved profile and workout.
 
-### Start Expo
+### What works on iPhone
 
-From the project folder:
+| Expo Go preview | iOS build with HealthKit |
+| --- | --- |
+| Motion permission enables the phone's step history. Saved workout steps and distance produce a private **Workout subtotal**. | With permission, Apple Health supplies daily steps, active calories and walking/running distance for full Stat Points. Sleep appears separately. |
+| Test email and password sign-up here. A Google browser handoff may fail in Expo Go. | Use an [iOS development build](https://docs.expo.dev/guides/authentication/) to test the installed app's Google callback. |
+
+The phone's step chart and the workout subtotal use different data. Granting step access alone does not turn all daily steps into full Stat Points. A subtotal is never added to Apple Health or published as a full score.
+
+## Run your own copy
+
+Use Node.js 22.13+ on the 22.x line, 24.3+ on the 24.x line, or Node 26, plus npm, a Supabase project and an iPhone with a compatible Expo Go version. Keep the phone and computer on the same trusted Wi-Fi network for local testing.
+
+### 1. Configure Supabase
+
+1. Create a [Supabase project](https://supabase.com/dashboard). Run [supabase/schema.sql](supabase/schema.sql) in its SQL Editor. This sets up profiles, unique codes, profile photos, private workouts and access rules.
+2. In **Authentication**, enable Email and **Confirm email**. The [default mail service](https://supabase.com/docs/guides/auth/auth-smtp) limits delivery to project team addresses. Configure custom SMTP before inviting outside testers.
+3. For Google login, enable Google in Supabase, set its provider credentials there and register the Supabase provider callback in Google Cloud. Keep Google secrets outside the app.
+4. From the repository root, run the following in PowerShell. The copy step preserves an existing configuration.
 
 ```powershell
 cd mobile
-npm install
-npx expo start --lan
+npm ci
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Scan the QR code with Expo Go. If Expo is already running, press `r` in its terminal to reload the app after code changes.
+In `mobile/.env`, fill in `EXPO_PUBLIC_SUPABASE_URL` with the project URL and `EXPO_PUBLIC_SUPABASE_ANON_KEY` with its publishable or legacy anon key. Only public client configuration belongs here. Never use a service-role key.
 
-## Current platform notes
+### 2. Start Expo and set the return address
 
-- iPhone step counts use the phone's motion sensor when permission is granted.
-- A confirmed activity starts a timer; outdoor distance and speed need location permission. Completed sessions are saved locally on the device.
-- Apple Health data (including calories, distance, sleep, height, and weight) requires an iOS development build. It is not available in Expo Go.
-- Activity history is currently stored locally with AsyncStorage. Profiles use cloud storage after Supabase is configured; activity and daily score history are not yet synced.
+Run this from `mobile`.
 
-## Configure cloud profiles and sign-in
+```powershell
+npx expo start --lan --clear
+```
 
-The Profile tab uses Supabase Auth, Database, and Storage. Until these steps are complete, sign-in buttons stay disabled and no profile data is sent anywhere.
+In **Authentication → URL Configuration**, add the exact Expo address printed by Metro with `/--/auth/callback` appended. For example, `exp://192.168.1.10:8081` becomes `exp://192.168.1.10:8081/--/auth/callback`. Set the latter as the development Site URL and add it to Redirect URLs. Update both when the computer's address or port changes. Add `movetogether://auth/callback` for installed builds. Replace the development fallback and remove LAN entries before release.
 
-1. Create a free project at [supabase.com/dashboard](https://supabase.com/dashboard) and wait for it to finish provisioning.
-2. In the project, open **SQL Editor**, create a query, paste in [`supabase/schema.sql`](supabase/schema.sql), and run it. This creates the public profile table, unique-code trigger, and photo bucket with access rules.
-3. Click **Connect** in the project dashboard to copy the **Project URL** and **publishable key** (or find them under **Settings → API Keys**). Put them in a new `mobile/.env` file using this format (the file is ignored by Git):
+Scan the QR code on your iPhone. If the email opens but the app does not return, go back to **Log in** and enter the confirmed email and password. Each confirmation link works once. Restart Expo after editing environment values.
 
-   ```env
-   EXPO_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-   EXPO_PUBLIC_SUPABASE_ANON_KEY=your-publishable-anon-key
-   ```
+## Run the Sarvam coach
 
-4. In **Authentication → URL Configuration**, add `movetogether://auth/callback` and `exp://**` to the allowed redirect URLs. The Expo Go pattern is for local testing; replace it with exact app links when preparing a release.
-5. In **Authentication → Sign In / Providers**, enable Google and Email. Google OAuth needs provider credentials from Google Cloud. The app accepts either an email code or a magic link; it sends a return URL and handles the sign-in callback. No phone/SMS provider is needed.
-6. Restart Expo from `mobile` so it loads the new values: `npx expo start --lan --clear`.
-
-Email sign-in can be tested in Expo Go. Google OAuth needs an iOS development build because Expo Go cannot register the app's custom OAuth return scheme; the app explains this if Google is tapped in Expo Go.
-
-The **Dark appearance** switch under Profile settings saves the preference locally and applies it across Home, Activity, Profile, detail screens, and chat.
-
-The mobile app only uses the publishable/anon key. Never put a Supabase service-role key in the app or send one to anyone. The profile fields and photo are public by design; account phone/email remain in Supabase Auth and are not shown on the profile.
-
-## Try the Sarvam fitness coach
-
-The Home screen has a **Fitness coach** card powered by Sarvam-105B. To use it, keep your iPhone and computer on the same Wi-Fi network and run the local server from the repository root in one PowerShell window:
+The optional Node server calls **Sarvam-105B** using `sarvam-105b-conversations`. Set `SARVAM_API_KEY` in a private `.env` file at the **repository root**, separate from `mobile/.env`. Open a second PowerShell window at the root and run the server.
 
 ```powershell
 node server.mjs
 ```
 
-Then start Expo from a second window as above. The coach server reads `SARVAM_API_KEY` from the root `.env`; the mobile app never receives the key. In the coach screen, turn on **Personalize with today's activity** only when you want to send today's Stat Points, steps, active calories, and distance to Sarvam for that reply. Weight, sleep, and heart rate are not included. Replies are capped at 320 tokens, with limits of 5 messages per minute and 30 per day per device.
+The app uses the Expo computer's address on port 8787. Check [local server status](http://localhost:8787/health) on that computer. This development server uses HTTP and has no user authentication. Keep it on a trusted network. It limits each source IP to five requests per minute and 30 per rolling day, with a 320-token reply limit.
 
-## Optional Sarvam API smoke test
+The coach receives up to ten recent messages. **Personalize with today’s activity** also sends available steps, active calories, distance and the full seven-day score for that request. The app excludes GPS routes, sleep, height, weight and the workout subtotal from the metrics it sends. Avoid including private details in chat.
 
-`chat.py` is a separate Python example that makes one Sarvam chat completion call. Install its SDK with:
+[chat.py](chat.py) is an independent SDK example. It uses the `sarvamai` Python package and reads `SARVAM_API_KEY` from the process environment. Running it makes a separate API call and is optional.
 
-```powershell
-pip install sarvamai
-```
+## Where data lives
 
-Set `SARVAM_API_KEY` in your local environment before running `python .\chat.py`. Never put the key in source code or commit it. The root `.env` file is ignored by Git; provide your own key locally.
+| Data | Storage and visibility |
+| --- | --- |
+| Login and session | Supabase Auth manages identity. The phone restores the session until sign-out or expiry. |
+| Profile | Signed-in users can read profile fields including the unique code and synced score. The photo bucket is public. Only the owner can edit their profile. |
+| Workouts and GPS routes | Cached per account on the device and synced to owner-only Supabase rows. Pending uploads retry when the app returns to the foreground or the account signs in again. |
+| Health and appearance | The full daily points history and dark-mode preference stay on the device under the account ID. Older workouts without an account ID remain separate. |
 
-## Project notes
-
-See [FITNESS_APP_PLAN.md](FITNESS_APP_PLAN.md) for the product plan, detailed Stat Points calculation, design system, and current implementation notes.
+See the [fitness app plan](FITNESS_APP_PLAN.md) for implementation details, tests and the Friends roadmap.

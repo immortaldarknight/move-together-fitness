@@ -46,12 +46,12 @@ function sleepHoursForDay(samples: { value: number; startDate: Date; endDate: Da
   return intervals.length === 0 ? null : totalMs / 3_600_000;
 }
 
-export async function readHealthKitData(): Promise<HealthKitData> {
+export async function readHealthKitData(requestAccess = true): Promise<HealthKitData> {
   // Import on demand so Expo Go can still open the rest of the app.
   const healthKit = await import('@kingstinct/react-native-healthkit');
   if (!healthKit.isHealthDataAvailable()) throw new Error('HealthKit is not available on this device.');
 
-  await healthKit.requestAuthorization({
+  if (requestAccess) await healthKit.requestAuthorization({
     toRead: [
       'HKQuantityTypeIdentifierStepCount',
       'HKQuantityTypeIdentifierActiveEnergyBurned',
@@ -72,35 +72,37 @@ export async function readHealthKitData(): Promise<HealthKitData> {
   });
   const sleep = sleepSamples as unknown as { value: number; startDate: Date; endDate: Date }[];
 
-  const sum = (result: unknown) =>
-    (result as { sumQuantity?: { quantity?: number } } | null)?.sumQuantity?.quantity ?? null;
-  const querySum = (identifier: 'HKQuantityTypeIdentifierStepCount' | 'HKQuantityTypeIdentifierActiveEnergyBurned' | 'HKQuantityTypeIdentifierDistanceWalkingRunning', date: Date, unit: 'count' | 'kcal' | 'km') => {
-    const startDate = new Date(date);
-    const endDate = new Date(date);
-    endDate.setDate(endDate.getDate() + 1);
-    if (dayKey(date) === dayKey(today)) endDate.setTime(now.getTime());
-    return healthKit.queryStatisticsForQuantity(identifier, ['cumulativeSum'], {
-      filter: { date: { startDate, endDate } },
-      unit,
-    });
+  // The first of the month needs the prior seven days for its balance and expiry.
+  const start = new Date(today.getFullYear(), today.getMonth(), 1 - 7);
+  const dailyTotals = async (
+    identifier: 'HKQuantityTypeIdentifierStepCount' | 'HKQuantityTypeIdentifierActiveEnergyBurned' | 'HKQuantityTypeIdentifierDistanceWalkingRunning',
+    unit: 'count' | 'kcal' | 'km',
+  ) => {
+    const samples = await healthKit.queryStatisticsCollectionForQuantity(
+      identifier, ['cumulativeSum'], start, { day: 1 }, { filter: { date: { startDate: start, endDate: now } }, unit },
+    );
+    const values = new Map<string, number>();
+    for (const sample of samples) {
+      if (sample.startDate && sample.sumQuantity) values.set(dayKey(sample.startDate), sample.sumQuantity.quantity);
+    }
+    return values;
   };
-
-  const days = await Promise.all(Array.from({ length: 7 }, async (_, index) => {
-    const date = new Date(firstDay);
-    date.setDate(firstDay.getDate() + index);
-    const [steps, activeCalories, distanceKm] = await Promise.all([
-      querySum('HKQuantityTypeIdentifierStepCount', date, 'count'),
-      querySum('HKQuantityTypeIdentifierActiveEnergyBurned', date, 'kcal'),
-      querySum('HKQuantityTypeIdentifierDistanceWalkingRunning', date, 'km'),
-    ]);
-    return {
-      date,
-      steps: sum(steps),
-      activeCalories: sum(activeCalories),
-      distanceKm: sum(distanceKm),
-      sleepHours: sleepHoursForDay(sleep, date),
-    };
-  }));
+  const [steps, calories, distance] = await Promise.all([
+    dailyTotals('HKQuantityTypeIdentifierStepCount', 'count'),
+    dailyTotals('HKQuantityTypeIdentifierActiveEnergyBurned', 'kcal'),
+    dailyTotals('HKQuantityTypeIdentifierDistanceWalkingRunning', 'km'),
+  ]);
+  const days: HealthKitDay[] = [];
+  for (const date = new Date(start); date <= today; date.setDate(date.getDate() + 1)) {
+    const key = dayKey(date);
+    days.push({
+      date: new Date(date),
+      steps: steps.get(key) ?? null,
+      activeCalories: calories.get(key) ?? null,
+      distanceKm: distance.get(key) ?? null,
+      sleepHours: date >= firstDay ? sleepHoursForDay(sleep, date) : null,
+    });
+  }
 
   const [weightSample, heightSample] = await Promise.all([
     healthKit.getMostRecentQuantitySample('HKQuantityTypeIdentifierBodyMass'),

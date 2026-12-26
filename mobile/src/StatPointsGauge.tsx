@@ -46,6 +46,6 @@ const styles = StyleSheet.create({
   numberLight: { color: '#FFFFFF' },
   total: { color: '#65746B', fontSize: 14, fontWeight: '600' },
   totalLight: { color: '#BBD0C2' },
-  label: { color: '#7C8A80', fontSize: 9, letterSpacing: 0.9, fontWeight: '700', marginTop: 1 },
+  label: { color: '#586C5F', fontSize: 11, letterSpacing: 0.9, fontWeight: '700', marginTop: 2 },
   labelLight: { color: '#D4E2D9' },
 });
