@@ -11,9 +11,15 @@ Help someone who keeps putting off exercise choose one small activity, finish it
 | Platform | What to test | What was verified |
 | --- | --- | --- |
 | [Android APK](README.md#android) | Connect Health Connect, inspect the weekly score and compare it with a friend’s. | An Android 15 emulator loaded synthetic records. Home and the Supabase profile both showed 213 points. A cold restart preserved the score. |
-| [iPhone preview](README.md#iphone) | Open the hosted SDK 58 preview in Expo Go. Try motion history, a timed workout, the coach and a friend request. | The anonymous update request returned the published iOS bundle and all 19 assets. A physical iPhone launch still needs confirmation. |
+| [iPhone preview](README.md#iphone) | Open the hosted SDK 58 preview in Expo Go. Try motion history, a timed workout, the coach and a friend request. | The developer completed testing on a physical iPhone. All features available in the Expo Go preview worked. HealthKit features were unavailable. |
 
 Both builds connect to the hosted backend. The Android APK download expires January 12, 2027. Before that date, replace the Android download link and regenerate both the Android QR and the [combined sheet](docs/judges/Move-Together-Judges.png) if the judging window extends beyond it.
+
+### iPhone test results and distribution limits
+
+**Physical iPhone testing is complete for the Expo Go preview.** Motion access displayed step history, and saved workouts contributed to a private subtotal. **Full Stat Points on iPhone require HealthKit** to read daily steps, active calories and walking or running distance from Apple Health. The preview cannot publish that score to Friends or import sleep and body measurements. Judges can test the full score on [Android with Health Connect](README.md#android).
+
+As a student, I couldn’t afford the [Apple Developer Program membership](https://developer.apple.com/programs/enroll/) required to distribute a native build to judges through [TestFlight](https://developer.apple.com/programs/). Apple lists membership at US$99 per year, with regional pricing. The cost is for distribution. HealthKit itself is free. The [HealthKit integration](mobile/src/healthKit.ts) still needs testing in a [native iOS build](https://docs.expo.dev/develop/development-builds/introduction/).
 
 ## Stat Points
 
@@ -158,7 +164,8 @@ In either chat, [Bulbul playback](mobile/src/useReplyAudio.ts) reads the selecte
 | Stop at 59 seconds, then continue to 60 | The warning preserves the session. After 60 active seconds it can be saved. |
 | Record a walk, pause, resume and reopen History | The route omits the paused interval. Denying location still permits a timed workout. |
 | Repeated sync, month boundary and seven-day expiry | No duplicate award. Exactly the original award expires, including across months. |
-| Expo Go and native iOS build | Expo Go labels the subtotal. Verify full scores, permission handling and Google return on a development build. |
+| iPhone Expo Go preview | Passed on a physical iPhone. Step history and the private workout subtotal are available. |
+| Native iOS build | Still to test with HealthKit permissions, Apple Health totals, full score publishing and Google sign-in. |
 | Coach with personalization off and on | Verify the allowed fields and confirm that the Sarvam key stays on the server. |
 | Friend requests across accounts | Search by code and name. Verify badge, popup, rejection, re-request, acceptance, profile visibility and duplicate protection. |
 | Signed device with push permission | Background the app, request from a second account and check delivery. Sign out and confirm the device registration is removed. |

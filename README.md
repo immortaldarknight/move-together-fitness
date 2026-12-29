@@ -24,9 +24,15 @@ If the gauge says **Waiting for data**, check that Health Connect contains recen
 
 ### iPhone
 
+**Tested on a physical iPhone.** I tested the Expo Go preview and all features available in it worked, including step history, timed workouts, Friends and the Sarvam coach.
+
+> **Full Stat Points on iPhone require Apple HealthKit.** Expo Go can show your phone’s step history and a private **Workout subtotal** from saved workouts. It cannot read the daily Apple Health totals for steps, active calories and distance that Move Together uses to calculate and publish your full score. To test that score and compare it with friends, use the [Android APK with Health Connect](#android).
+>
+> **Why I used Expo Go.** As a student, I couldn’t afford the [Apple Developer Program’s annual membership](https://developer.apple.com/programs/enroll/) (US$99, with regional pricing) to distribute a native iPhone build through [TestFlight](https://developer.apple.com/programs/). That fee covers developer membership. HealthKit itself is free.
+
 1. Install **Expo Go** from the App Store. Display the iPhone code on a second screen, scan it with the iPhone Camera and tap **Open in Expo Go**. This hosted preview targets Expo SDK 58.
-2. Use **Log in** with email and password. If you are new, choose **Sign up with email**. Google sign-in may fail to return to Expo Go.
-3. Allow motion access to see step history. Try timed workouts, Friends and the Sarvam coach. Expo Go shows a private **Workout subtotal** from saved steps and distance. Apple Health and full score publishing require a native iOS build.
+2. Use **Log in** with email and password. If you are new, choose **Sign up with email**.
+3. Allow motion access, then tap **Steps** on Home to see your seven-day history.
 
 **First visit on either phone.** For email registration, choose a password of at least eight characters. Open the newest confirmation email on the same phone. If the browser confirms your email but leaves you there, return to Move Together and log in with your password. Pick a display name and optionally a photo.
 
