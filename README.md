@@ -1,6 +1,6 @@
 # Move Together
 
-**Can you catch a friend before your oldest points expire?** Move Together turns the **Stop Procrastinating** challenge into a friendly competition. Your Stat Points count only the last seven days, up to 1,000. Earn 10 points on Monday and they drop out the following Monday. Home shows what expires tomorrow so you can plan your next walk.
+**Can you catch a friend before your oldest points expire?** Move Together turns the **Hit the Gym** challenge into a friendly competition. Your Stat Points count only the last seven days, up to 1,000. Earn 10 points on Monday and they drop out the following Monday. Home shows what expires tomorrow so you can plan your next workout.
 
 ## Try Move Together as a judge
 

@@ -2,7 +2,7 @@
 
 ## Product goal
 
-Help someone who keeps putting off exercise choose one small activity, finish it and see how it changes their week. **Stat Points** give that effort a visible result. Friends can compare their last synced seven-day scores without sharing their GPS routes or body measurements.
+Move Together takes on the **Hit the Gym** challenge by turning regular workouts into friendly competition. The seven-day **Stat Points** window gives friends a fresh chance to catch up each week. Friends can compare their last synced seven-day scores without sharing their GPS routes or body measurements.
 
 [Judge QR codes and demo](README.md#try-move-together-as-a-judge) · [Scoring implementation](mobile/src/statPoints.ts) · [Database setup](supabase/schema.sql)
 
