@@ -1,3 +1,5 @@
+import { MeasurementsProvider, useMeasurements } from './src/Measurements';
+import { AndroidGlass } from './src/AndroidGlass';
 import { useAndroidHealth } from './src/useAndroidHealth';
 import { useLanguage } from './src/Language';
 import React from 'react';
@@ -10,7 +12,7 @@ import Constants from 'expo-constants';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { MotionPressable } from './src/MotionPressable';
-import BottomTabBar, { type BottomTab } from './src/BottomTabBar';
+import TabScreen, { type BottomTab } from './src/BottomTabBar';
 import { androidEarnings, dayNumber, healthEarnings, rollingPoints, workoutEarnings, type Earnings } from './src/statPoints';
 import { readHealthKitData } from './src/healthKit';
 import type { HealthKitData } from './src/healthKit';
@@ -153,10 +155,12 @@ function Metric({ label, value, unit, progress, onPress, columns, featured, span
       disabled={!onPress}
       accessibilityRole={onPress ? 'button' : undefined}
     >
-      <View pointerEvents="none" style={styles.metricGlass}>
-        <BlurView intensity={18} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
-        <View style={[styles.metricTint, isDark && styles.metricTintDark]} />
-      </View>
+      {android ? <AndroidGlass dark={isDark} /> : (
+        <View pointerEvents="none" style={styles.metricGlass}>
+          <BlurView intensity={18} tint={isDark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} />
+          <View style={[styles.metricTint, isDark && styles.metricTintDark]} />
+        </View>
+      )}
       <View style={[styles.metricContent, featured && styles.metricContentFeatured]}>
         <View style={styles.metricHeading}>
           <Text style={[styles.metricLabel, styles.metricLabelFlex, isDark && styles.secondaryDark]}>{label}</Text>
@@ -369,13 +373,15 @@ export default function App() {
     <SafeAreaProvider>
       <AccountGate>{session => (
         <ThemeProvider userId={session.user.id}>
-          <ProfileGate session={session}>{account =>
-            <AccountId.Provider value={account.profile.id}>
-              <FriendsProvider key={account.profile.id} userId={account.profile.id}>
-                <AppContent {...account} />
-              </FriendsProvider>
-            </AccountId.Provider>
-          }</ProfileGate>
+          <MeasurementsProvider key={session.user.id} id={session.user.id}>
+            <ProfileGate session={session}>{account =>
+              <AccountId.Provider value={account.profile.id}>
+                <FriendsProvider key={account.profile.id} userId={account.profile.id}>
+                  <AppContent {...account} />
+                </FriendsProvider>
+              </AccountId.Provider>
+            }</ProfileGate>
+          </MeasurementsProvider>
         </ThemeProvider>
       )}</AccountGate>
     </SafeAreaProvider>
@@ -475,6 +481,9 @@ function AppContent({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
   const displayedSteps = todayHealth?.steps ?? steps;
   const stepsLabel = displayedSteps === null ? '—' : Math.round(displayedSteps).toLocaleString(locale);
   const stepProgress = displayedSteps === null ? 0 : Math.min(100, (displayedSteps / 10_000) * 100);
+  const { values } = useMeasurements();
+  const weight = values?.weight_kg ?? healthData?.weightKg;
+  const height = values?.height_cm ?? healthData?.heightCm;
   const { ledger, partial } = useEarnings(activityHistory, healthData, profile.id);
   const weekScore = rollingPoints(ledger, dayNumber(today));
   const score = weekScore.points;
@@ -588,7 +597,7 @@ function AppContent({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
   }
 
   return (
-    <SafeAreaView style={[styles.safe, isDark && styles.safeDark]} edges={['top', 'left', 'right']}>
+    <TabScreen style={[styles.safe, isDark && styles.safeDark]} activeTab="Home" onTabPress={handleTabPress}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <ScrollView contentContainerStyle={[styles.page, wideLayout && styles.pageWide]}>
           <View style={styles.header}>
@@ -629,7 +638,8 @@ function AppContent({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
           </View>
         )}
 
-        <MotionPressable motion="card" style={[styles.coachCard, isDark && styles.coachCardDark]} onPress={() => setShowCoach(true)} accessibilityRole="button">
+        <MotionPressable motion="card" style={[styles.coachCard, isDark && styles.coachCardDark, android && (isDark ? metricShadows.dark : metricShadows.light)]} onPress={() => setShowCoach(true)} accessibilityRole="button">
+          <AndroidGlass dark={isDark} />
           <View style={styles.coachIcon}><Ionicons name="sparkles" size={19} color="#315D46" /></View>
           <View style={styles.coachCopy}><Text style={[styles.coachTitle, isDark && styles.textDark]}>{t("Your fitness coach")}</Text><Text style={[styles.coachSubtitle, isDark && styles.secondaryDark]}>{t("Get Stat Points tips or plan a gym routine")}</Text></View>
           <Ionicons name="chevron-forward" size={19} color={isDark ? darkColors.accent : '#567360'} />
@@ -640,9 +650,9 @@ function AppContent({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
           <Metric columns={metricColumns} featured={!android} label={t("Steps")} value={stepsLabel} unit={t("steps")} progress={stepProgress} onPress={() => setShowStepsDetail(true)} />
           {(!android || hc.snapshot) && <Metric columns={metricColumns} label={t("Active calories")} value={todayHealth?.activeCalories == null ? '—' : Math.round(todayHealth.activeCalories).toLocaleString(locale)} unit={todayHealth?.activeCalories == null ? (android ? "" : t("HealthKit needed")) : t("kcal")} progress={todayHealth?.activeCalories == null ? 0 : Math.min(100, todayHealth.activeCalories / 6)} onPress={() => setSelectedMetric('activeCalories')} />}
           <Metric columns={metricColumns} label={t("Distance")} value={todayHealth?.distanceKm == null ? '—' : todayHealth.distanceKm.toFixed(1)} unit={todayHealth?.distanceKm == null ? (android ? "" : t("HealthKit needed")) : t("km")} progress={todayHealth?.distanceKm == null ? 0 : todayHealth.distanceKm / 8 * 100} onPress={() => setSelectedMetric('distanceKm')} />
-          {(!android || hc.snapshot) && <Metric columns={metricColumns} spanRow label={t("Sleep")} value={todayHealth?.sleepHours == null ? '—' : todayHealth.sleepHours.toFixed(1)} unit={todayHealth?.sleepHours == null ? (android ? "" : t("HealthKit needed")) : t("hrs")} progress={todayHealth?.sleepHours == null ? 0 : Math.min(100, todayHealth.sleepHours / 8 * 100)} onPress={() => setSelectedMetric('sleepHours')} />}
-          {(!android || hc.snapshot) && <Metric columns={metricColumns} label={t("Weight")} value={healthData?.weightKg == null ? '—' : healthData.weightKg.toFixed(1)} unit={healthData?.weightKg == null ? (android ? "" : t("HealthKit needed")) : t("kg")} />}
-          {(!android || hc.snapshot) && <Metric columns={metricColumns} label={t("Height")} value={healthData?.heightCm == null ? '—' : Math.round(healthData.heightCm).toString()} unit={healthData?.heightCm == null ? (android ? "" : t("HealthKit needed")) : t("cm")} />}
+          {(!android || hc.snapshot) && <Metric columns={metricColumns} spanRow={!android} label={t("Sleep")} value={todayHealth?.sleepHours == null ? '—' : todayHealth.sleepHours.toFixed(1)} unit={todayHealth?.sleepHours == null ? (android ? "" : t("HealthKit needed")) : t("hrs")} progress={todayHealth?.sleepHours == null ? 0 : Math.min(100, todayHealth.sleepHours / 8 * 100)} onPress={() => setSelectedMetric('sleepHours')} />}
+          <Metric columns={metricColumns} label={t("Weight")} value={weight?.toLocaleString(locale, {maximumFractionDigits: 2}) ?? '—'} unit={t("kg")} />
+          <Metric columns={metricColumns} label={t("Height")} value={height?.toLocaleString(locale, {maximumFractionDigits: 2}) ?? '—'} unit={t("cm")} />
         </View>
 
         {!android && healthKitState !== 'connected' && (
@@ -669,8 +679,7 @@ function AppContent({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
         <MonthActivityCalendar key={today.getMonth()} history={activityHistory} current={today} ledger={ledger} partial={partial} />
         {!android && <Text style={[styles.note, isDark && styles.secondaryDark]}>{t("Step counts can come from iPhone motion data. Apple Health may also provide activity and body measurements after the native build is installed.")}</Text>}
       </ScrollView>
-      <BottomTabBar activeTab="Home" onTabPress={handleTabPress} />
-    </SafeAreaView>
+      </TabScreen>
   );
 }
 
@@ -707,7 +716,7 @@ const styles = StyleSheet.create({
   scoreTrack: { height: 7, borderRadius: 4, backgroundColor: '#426157', marginTop: 14 },
   scoreFill: { height: 7, borderRadius: 4, backgroundColor: '#A8D6AE' },
   scoreHint: { color: '#D4E2D9', fontSize: 14, lineHeight: 20, marginTop: 12 },
-  coachCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 15, marginTop: -13, marginBottom: 25, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.70)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.98)', borderBottomColor: '#D6E1D8', shadowColor: '#254234', shadowOpacity: 0.11, shadowRadius: 11, shadowOffset: { width: 0, height: 4 }, elevation: 4 },
+  coachCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 15, marginTop: -13, marginBottom: 25, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.70)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.98)', borderBottomColor: '#D6E1D8', shadowColor: '#254234', shadowOpacity: 0.11, shadowRadius: 11, shadowOffset: { width: 0, height: 4 }, elevation: android ? 0 : 4 },
   coachCardDark: { backgroundColor: '#263930', borderColor: '#344B3C', borderBottomColor: '#405747' },
   coachIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#E5EFE7', alignItems: 'center', justifyContent: 'center' },
   coachCopy: { flex: 1 },

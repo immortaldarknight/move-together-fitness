@@ -1,3 +1,4 @@
+import { MeasurementFields, MeasurementSettings, useMeasurementForm } from './Measurements';
 import { LanguagePicker, useLanguage, type Translate } from './Language';
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Animated, Image, Linking, Platform, ScrollView, StatusBar, StyleSheet, Switch, Text, TextInput, useAnimatedValue, View } from 'react-native';
@@ -6,7 +7,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import type { Session } from '@supabase/supabase-js';
 import { MotionPressable } from './MotionPressable';
-import BottomTabBar, { type BottomTab } from './BottomTabBar';
+import TabScreen, { type BottomTab } from './BottomTabBar';
 import StatPointsGauge from './StatPointsGauge';
 import { darkColors, darkStyles, useAppTheme } from './AppTheme';
 import { supabase } from './supabase';
@@ -73,6 +74,7 @@ function ProfileSetup({ profile, suggestedName, onSaved }: {
 }) {
   const { t } = useLanguage();
   const { isDark } = useAppTheme();
+  const measurements = useMeasurementForm();
   const [name, setName] = useState(suggestedName);
   const [photo, setPhoto] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const uploadedPhoto = useRef<string | null>(null);
@@ -103,6 +105,7 @@ function ProfileSetup({ profile, suggestedName, onSaved }: {
     setBusy('saving');
     setIssue('');
     try {
+      if (!await measurements.submit()) return;
       // A retry after a failed database write can reuse the successful upload.
       if (photo && !uploadedPhoto.current) uploadedPhoto.current = await uploadPhoto(profile.id, photo);
       const avatar = photo ? uploadedPhoto.current : profile.avatar_url;
@@ -152,6 +155,7 @@ function ProfileSetup({ profile, suggestedName, onSaved }: {
           placeholderTextColor={isDark ? darkColors.placeholder : '#5D7164'}
           style={[styles.input, isDark && styles.inputDark]} />
       </View>
+      <MeasurementFields form={measurements} setup disabled={!!busy} />
       {!!issue && <Text accessibilityRole="alert" style={[styles.error, isDark && styles.errorDark]}>{issue}</Text>}
       <MotionPressable style={[styles.primaryButton, !canSave && styles.disabledButton]} disabled={!canSave}
         accessibilityRole="button" haptic="light" onPress={finish}>
@@ -301,7 +305,7 @@ export default function ProfileScreen({ score, partial, onTabPress, profile: sav
   const openSocial = (url: string) => { if (url.trim()) Linking.openURL(url.startsWith('http') ? url : `https://${url}`).catch(() => setError(t("That link could not be opened."))); };
 
   return (
-    <SafeAreaView style={[styles.safe, isDark && styles.safeDark]} edges={['top', 'left', 'right']}>
+    <TabScreen style={[styles.safe, isDark && styles.safeDark]} activeTab="Profile" onTabPress={onTabPress}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
         <View style={styles.header}>
@@ -320,6 +324,7 @@ export default function ProfileScreen({ score, partial, onTabPress, profile: sav
 
         {showSettings && <View style={[styles.settingsCard, isDark && styles.surfaceDark]}><Text style={[styles.cardTitle, isDark && styles.textDark]}>{t("App settings")}</Text>
             <LanguagePicker />
+            <MeasurementSettings />
             <View style={styles.settingRow}><View style={styles.settingCopy}><Text style={[styles.settingTitle, isDark && styles.textDark]}>{t("Dark appearance")}</Text><Text style={[styles.settingHint, isDark && styles.secondaryDark]}>{t("Use dark colors throughout the app")}</Text></View><Switch value={isDark} onValueChange={setIsDark} trackColor={{ false: '#CDD8CE', true: '#6FA87C' }}/></View><Text style={[styles.settingsFootnote, isDark && styles.secondaryDark]}>{Platform.OS === "android" ? t("Manage app permissions in Android Settings.") : t("Workout and health permissions are managed in iPhone Settings.")}</Text></View>}
 
             <View style={[styles.profileCard, isDark && styles.surfaceDark]}>
@@ -346,8 +351,7 @@ export default function ProfileScreen({ score, partial, onTabPress, profile: sav
         {!!error && <Text style={[styles.error, isDark && styles.errorDark]}>{error}</Text>}
         {editing && profile && <View style={styles.modalBackdrop}><View style={[styles.editCard, isDark && styles.surfaceDark]}><ScrollView keyboardShouldPersistTaps="handled"><View style={styles.editHeading}><Text style={[styles.cardTitle, isDark && styles.textDark]}>{t("Customize profile")}</Text><MotionPressable motion="icon" hitSlop={10} accessibilityRole="button" onPress={() => { setProfile(savedProfile); setEditing(false); }} accessibilityLabel={t("Close editor")}><Ionicons name="close" size={24} color={isDark ? '#B7C6BA' : '#53695B'}/></MotionPressable></View><MotionPressable style={styles.photoEdit} onPress={choosePhoto}><Ionicons name="camera-outline" size={18} color={isDark ? darkColors.accent : '#315D46'}/><Text style={[styles.photoEditText, isDark && styles.accentDark]}>{t("Change profile picture")}</Text></MotionPressable><Field label={t("NAME")} value={profile.name} onChangeText={(name) => patchProfile({ name })} placeholder={t("Your name")}/><Field label={t("BIO")} value={profile.bio} onChangeText={(bio) => patchProfile({ bio })} placeholder={t("A few words about you")} multiline/><Field label={t("INSTAGRAM LINK")} value={profile.instagram_url} onChangeText={(instagram_url) => patchProfile({ instagram_url })} placeholder="instagram.com/yourname"/><Field label={t("X LINK")} value={profile.x_url} onChangeText={(x_url) => patchProfile({ x_url })} placeholder="x.com/yourname"/><Text style={[styles.fieldLabel, isDark && styles.secondaryDark]}>{t("INTERESTS")}</Text><View style={styles.chips}>{interestOptions.map((interest) => { const selected = profile.interests.includes(interest); return <MotionPressable key={interest} motion="tile" haptic="selection" accessibilityRole="button" accessibilityState={{ selected }} style={[styles.chip, isDark && styles.insetDark, selected && styles.chipSelected]} onPress={() => patchProfile({ interests: selected ? profile.interests.filter((item) => item !== interest) : [...profile.interests, interest] })}><Text style={[styles.chipText, isDark && styles.secondaryDark, selected && styles.chipTextSelected]}>{t(interest)}</Text></MotionPressable>; })}</View><MotionPressable style={styles.primaryButton} disabled={saving} onPress={saveProfile}><Text style={styles.primaryText}>{saving ? t("Saving to cloud…") : t("Save profile")}</Text></MotionPressable></ScrollView></View></View>}
       </ScrollView>
-      <BottomTabBar activeTab="Profile" onTabPress={onTabPress}/>
-    </SafeAreaView>
+      </TabScreen>
   );
 }
 

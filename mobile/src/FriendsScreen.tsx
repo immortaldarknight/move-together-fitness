@@ -1,10 +1,10 @@
+import { DemoProfiles } from './DemoProfiles';
 import { useLanguage } from './Language';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Linking, RefreshControl, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme, darkColors, darkStyles } from './AppTheme';
-import BottomTabBar, { type BottomTab } from './BottomTabBar';
+import TabScreen, { type BottomTab } from './BottomTabBar';
 import { MotionPressable } from './MotionPressable';
 import StatPointsGauge from './StatPointsGauge';
 import type { Profile } from './ProfileScreen';
@@ -151,7 +151,10 @@ export default function FriendsScreen({ me, score, onTabPress }: Props) {
     else { setSearch(false); setQuery(''); }
   }
 
-  return <SafeAreaView edges={['top', 'left', 'right']} style={[s.screen, isDark && darkStyles.safeDark]}>
+  return <TabScreen style={[s.screen, isDark && darkStyles.safeDark]} activeTab="Friends" onTabPress={tab => {
+      if (tab === 'Friends') { select(null); setSearch(false); setQuery(''); void refresh(); }
+      else onTabPress(tab);
+    }}>
     <ScrollView key={selected?.id ?? (search ? 'search' : 'list')} contentContainerStyle={s.content}
       keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       refreshControl={<RefreshControl refreshing={pulling} tintColor={accent} onRefresh={async () => {
@@ -180,6 +183,7 @@ export default function FriendsScreen({ me, score, onTabPress }: Props) {
           <View style={s.flex}><Text style={muted}>{t("Your friend code")}</Text><Text selectable style={[s.name, ink]}>{me.public_code}</Text></View>
           <Button label={t("Share")} subtle icon="share-outline" onPress={() => Share.share({ message: t("Find me on Move Together with {code}", { code: me.public_code }) }).catch(() => {})} />
         </View>
+        <DemoProfiles />
         {!!inbox.length && <Text style={[s.heading, ink]}>{t("Requests ·")} {inbox.length}</Text>}
         {inbox.map(link => row(link.person, true))}
         {loading ? <ActivityIndicator color={accent} /> : !friends.length && !error ?
@@ -198,11 +202,7 @@ export default function FriendsScreen({ me, score, onTabPress }: Props) {
         {!canPush && <Text style={muted}>{t("Request alerts appear while the app is open.")}</Text>}
       </>}
     </ScrollView>
-    <BottomTabBar activeTab="Friends" onTabPress={tab => {
-      if (tab === 'Friends') { select(null); setSearch(false); setQuery(''); void refresh(); }
-      else onTabPress(tab);
-    }} />
-  </SafeAreaView>;
+    </TabScreen>;
 }
 
 const s = StyleSheet.create({

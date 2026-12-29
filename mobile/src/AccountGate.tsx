@@ -1,3 +1,4 @@
+import { DemoProfiles } from './DemoProfiles';
 import { LanguageProvider, LanguagePicker, useLanguage } from './Language';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, KeyboardAvoidingView, Linking, Platform, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -202,6 +203,7 @@ function Welcome({ incoming, clear, googleOpen }: {
                 <Track />
                 <Text style={[s.headline, language !== "en" && { fontSize: 38, lineHeight: 54, letterSpacing: 0 }]}>{language === "en" ? "Move at\nyour pace." : t("Move at your pace.")}</Text>
                 <Text style={s.copy}>{t("Track your workouts and see how your seven-day Stat Points stack up.")}</Text>
+                <DemoProfiles welcome />
               </>
             ) : confirm ? (
               <>
@@ -212,7 +214,7 @@ function Welcome({ incoming, clear, googleOpen }: {
             ) : (
               <>
                 <Text style={s.title}>{signup ? t("Create your account") : t("Welcome back")}</Text>
-                <Text style={s.copy}>{signup ? t("Confirm your email, then add your name and photo.") : t("Log in to see your workouts and Stat Points.")}</Text>
+                <Text style={s.copy}>{signup ? t("Confirm your email, then set up your profile.") : t("Log in to see your workouts and Stat Points.")}</Text>
                 <Text style={s.label}>{t("Email")}</Text>
                 <TextInput style={s.field} accessibilityLabel={t("Email")} value={email} onChangeText={setEmail} editable={!disabled}
                   keyboardType="email-address" autoComplete="email" autoCapitalize="none" autoCorrect={false} placeholder="you@example.com" placeholderTextColor="#96AFA4"/>

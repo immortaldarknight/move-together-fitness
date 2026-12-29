@@ -4,7 +4,7 @@
     "slug": "move-together",
     "icon": "./assets/icon.png",
     "scheme": "movetogether",
-    "version": "1.0.3",
+    "version": "1.0.5",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "plugins": [
@@ -49,7 +49,7 @@
     ],
     "android": {
       "package": "com.thisisohith.movetogether",
-      "versionCode": 4,
+      "versionCode": 6,
       "permissions": [
         "android.permission.ACTIVITY_RECOGNITION",
         "android.permission.health.READ_STEPS",

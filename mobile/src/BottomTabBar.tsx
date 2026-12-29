@@ -1,10 +1,10 @@
 import React from 'react';
 import { useLanguage } from './Language';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useFriends } from './FriendsProvider';
-import { BlurView } from 'expo-blur';
+import { BlurTargetView, BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MotionPressable } from './MotionPressable';
 
 export type BottomTab = 'Home' | 'Friends' | 'Activity' | 'Profile';
@@ -21,7 +21,24 @@ type BottomTabBarProps = {
   onTabPress: (tab: BottomTab) => void;
 };
 
-export default function BottomTabBar({ activeTab, onTabPress }: BottomTabBarProps) {
+const android = Platform.OS === 'android';
+
+export default function TabScreen({ children, style, ...tabs }: BottomTabBarProps & {
+  children: React.ReactNode;
+  style: StyleProp<ViewStyle>;
+}) {
+  const target = React.useRef<React.ComponentRef<typeof View>>(null);
+  return (
+    <SafeAreaView style={style} edges={['top', 'left', 'right']}>
+      {android ? <BlurTargetView ref={target} style={styles.content}>{children}</BlurTargetView> : children}
+      <BottomTabBar {...tabs} target={target} />
+    </SafeAreaView>
+  );
+}
+
+function BottomTabBar({ activeTab, onTabPress, target }: BottomTabBarProps & {
+  target: React.RefObject<React.ComponentRef<typeof View> | null>;
+}) {
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const { links } = useFriends();
@@ -29,7 +46,15 @@ export default function BottomTabBar({ activeTab, onTabPress }: BottomTabBarProp
   const bottomPadding = Math.max(insets.bottom, 10);
 
   return (
-    <BlurView intensity={48} tint="dark" style={[styles.bar, { paddingBottom: bottomPadding, height: 58 + bottomPadding }]}>
+    <BlurView
+      intensity={48}
+      tint="dark"
+      blurMethod={android ? 'dimezisBlurView' : 'none'}
+      blurTarget={android ? target : undefined}
+      blurReductionFactor={3}
+      style={[styles.bar, { paddingBottom: bottomPadding, height: 58 + bottomPadding }]}
+    >
+      {android && <View pointerEvents="none" style={styles.tint} />}
       {tabs.map((tab) => {
         const selected = activeTab === tab.key;
         return (
@@ -47,6 +72,7 @@ export default function BottomTabBar({ activeTab, onTabPress }: BottomTabBarProp
             <Ionicons
               name={selected ? tab.active : tab.inactive}
               size={26}
+              style={android ? styles.androidIcon : undefined}
               color={selected ? '#B9E3C4' : '#D1DCD4'}
             />
             {tab.key === 'Friends' && count > 0 && <View style={styles.badge}>
@@ -61,6 +87,10 @@ export default function BottomTabBar({ activeTab, onTabPress }: BottomTabBarProp
 }
 
 const styles = StyleSheet.create({
+  content: { flex: 1 },
+  // Native blur draws above its background. Put the contrast layer above
+  // the blur and below the controls so bright cards never wash out icons.
+  tint: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(10, 36, 29, 0.66)' },
   badge: { position: 'absolute', left: '55%', top: 6, backgroundColor: '#BA3142', borderRadius: 12, minWidth: 19, minHeight: 19, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   count: { color: 'white', fontWeight: '700', fontSize: 11 },
   bar: {
@@ -70,7 +100,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: 'rgba(24, 39, 34, 0.62)',
+    backgroundColor: android ? 'transparent' : 'rgba(24, 39, 34, 0.62)',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: 'rgba(245, 250, 246, 0.26)',
     shadowColor: '#14251C',
@@ -79,6 +109,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: -3 },
     elevation: 12,
   },
+  androidIcon: { includeFontPadding: false, textAlignVertical: 'center' },
   item: {
     flex: 1,
     height: 56,

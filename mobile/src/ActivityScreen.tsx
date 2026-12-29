@@ -1,3 +1,4 @@
+import { AndroidGlass } from './AndroidGlass';
 import { useLanguage } from './Language';
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, BackHandler, Modal, ScrollView, SectionList, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -7,7 +8,7 @@ import * as Haptics from 'expo-haptics';
 import * as Location from 'expo-location';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { MotionPressable } from './MotionPressable';
-import BottomTabBar, { type BottomTab } from './BottomTabBar';
+import TabScreen, { type BottomTab } from './BottomTabBar';
 import WorkoutRecap from './WorkoutRecap';
 import { ACTIVITY_OPTIONS } from './activityHistory';
 import type { ActivityRecord, ActivityType, RoutePoint } from './activityHistory';
@@ -287,16 +288,15 @@ export default function ActivityScreen({ history, today, onSave, activeTab, onTa
   }
 
   return (
-    <SafeAreaView style={safe} edges={['top', 'left', 'right']}>
+    <TabScreen style={safe} activeTab={activeTab} onTabPress={tab => {
+        if (tab === 'Activity') setCompletedRecord(null);
+        onTabPress(tab);
+      }}>
       {status}
       {completedRecord
         ? <ActivitySummary record={completedRecord} onHistory={openHistory} />
         : <ActivityPicker history={history} onHistory={openHistory} onStart={confirmStart} />}
-      <BottomTabBar activeTab={activeTab} onTabPress={tab => {
-        if (tab === 'Activity') setCompletedRecord(null);
-        onTabPress(tab);
-      }} />
-    </SafeAreaView>
+      </TabScreen>
   );
 }
 
@@ -355,6 +355,7 @@ function ActivityPicker({ history, onHistory, onStart }: {
               return (
                 <MotionPressable key={type} motion={size === activityStyles.full ? 'card' : 'tile'} accessibilityRole="button" onPress={() => onStart(type)}
                   style={[activityStyles.option, size, isDark && activityStyles.surfaceDark]}>
+                  <AndroidGlass dark={isDark} />
                   <ActivityIcon type={type} />
                   <Text style={[activityStyles.optionLabel, isDark && activityStyles.textDark]}>{t(activityLabel(type))}</Text>
                 </MotionPressable>

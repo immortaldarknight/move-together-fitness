@@ -4,12 +4,14 @@
 
 ## Try Move Together as a judge
 
-**Choose Android to test full Stat Points and the Friends ranking.** Both previews use the hosted Supabase project and Sarvam coach. You need an internet connection and an in-app account. You can leave the developer setup below untouched.
+**Try the five demo profiles without an account.** Scan a code below, open **View demo profiles** on the welcome screen and tap **A, B, C, D or E**. Compare seven days of simulated activity, daily points and the weekly score. Signed-in users can open the same demo in **Friends**.
 
-| Android · APK 1.0.3 | iPhone · Expo Go preview 1.0.3 |
+Choose Android to test full Stat Points from your own tracker. Sign in for live tracking, friend requests and the Sarvam coach. Both builds use the hosted backend.
+
+| Android · APK 1.0.5 | iPhone · Expo Go preview 1.0.5 |
 | :---: | :---: |
 | <img src="docs/judges/Move-Together-Android-QR.png" alt="Scan to download the Move Together Android APK" width="230"> | <img src="docs/judges/Move-Together-iPhone-QR.png" alt="Install Expo Go, then scan to open Move Together on iPhone" width="230"> |
-| [Download the APK](https://expo.dev/artifacts/eas/LRCOUh619SHw303aqXhwO0fPsnXl5Yr_VXuKdnaGjrU.apk) · [Enlarge QR](docs/judges/Move-Together-Android-QR.png) | [Install Expo Go](https://apps.apple.com/app/expo-go/id982107779) · [Enlarge QR](docs/judges/Move-Together-iPhone-QR.png) |
+| [Download the APK](https://expo.dev/artifacts/eas/RLdLXfhA5qk00qaNxUH2TH482RQPl54-4VOnt2gbeuM.apk) · [Enlarge QR](docs/judges/Move-Together-Android-QR.png) | [Install Expo Go](https://apps.apple.com/app/expo-go/id982107779) · [Enlarge QR](docs/judges/Move-Together-iPhone-QR.png) |
 
 [Open both codes on one sheet](docs/judges/Move-Together-Judges.png) · [See the scoring formula](FITNESS_APP_PLAN.md#stat-points)
 
@@ -24,7 +26,7 @@ If the gauge says **Waiting for data**, check that Health Connect contains recen
 
 ### iPhone
 
-**Tested on a physical iPhone.** I tested the Expo Go preview and all features available in it worked, including step history, timed workouts, Friends and the Sarvam coach.
+**Tested on a physical iPhone.** I tested the 1.0.3 Expo Go preview and all features available in it worked, including step history, timed workouts, Friends and the Sarvam coach.
 
 > **Full Stat Points on iPhone require Apple HealthKit.** Expo Go can show your phone’s step history and a private **Workout subtotal** from saved workouts. It cannot read the daily Apple Health totals for steps, active calories and distance that Move Together uses to calculate and publish your full score. To test that score and compare it with friends, use the [Android APK with Health Connect](#android).
 >
@@ -34,7 +36,7 @@ If the gauge says **Waiting for data**, check that Health Connect contains recen
 2. Use **Log in** with email and password. If you are new, choose **Sign up with email**.
 3. Allow motion access, then tap **Steps** on Home to see your seven-day history.
 
-**First visit on either phone.** For email registration, choose a password of at least eight characters. Open the newest confirmation email on the same phone. If the browser confirms your email but leaves you there, return to Move Together and log in with your password. Pick a display name and optionally a photo.
+**First visit on either phone.** For email registration, choose a password of at least eight characters. Open the newest confirmation email on the same phone. If the browser confirms your email but leaves you there, return to Move Together and log in with your password. Enter your display name, weight in kilograms and height in centimetres. A photo is optional. To edit measurements later, open **Profile → Settings**, change the values and tap **Save measurements**. Only you can read these values. They do not change Stat Points.
 
 ### A short demo
 
@@ -73,7 +75,7 @@ Use Node.js 22.13+ on the 22.x line, 24.3+ on the 24.x line, or Node 26, plus np
 
 ### 1. Configure Supabase
 
-1. Create a [Supabase project](https://supabase.com/dashboard). Run [supabase/schema.sql](supabase/schema.sql) in its SQL Editor. This sets up profiles, unique codes, profile photos, private workouts and access rules. Then run [friends.sql](supabase/friends.sql) once to enable requests and Realtime. For background push, run [push.sql](supabase/push.sql) once after Friends. Both are one-time migrations. Skip any already applied to your project.
+1. Create a [Supabase project](https://supabase.com/dashboard). Run [supabase/schema.sql](supabase/schema.sql) in its SQL Editor. This sets up profiles, unique codes, profile photos, private workouts and access rules. Run [measurements.sql](supabase/measurements.sql) for private height and weight storage. Then run [friends.sql](supabase/friends.sql) once to enable requests and Realtime. For background push, run [push.sql](supabase/push.sql) once after Friends. Run each migration once. Skip any already applied to your project.
 2. In **Authentication**, enable Email and **Confirm email**. The [default mail service](https://supabase.com/docs/guides/auth/auth-smtp) limits delivery to project team addresses. Configure custom SMTP before inviting outside testers.
 3. For Google login, enable Google in Supabase, set its provider credentials there and register the Supabase provider callback in Google Cloud. Keep Google secrets outside the app.
 4. From the repository root, run the following in PowerShell. The copy step preserves an existing configuration.
