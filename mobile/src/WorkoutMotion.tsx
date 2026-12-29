@@ -1,3 +1,4 @@
+import { useLanguage } from './Language';
 import React, { useEffect, useMemo } from 'react';
 import { Animated, Easing, StyleSheet, Text, View, useAnimatedValue } from 'react-native';
 import Svg, { Circle, Ellipse, Path } from 'react-native-svg';
@@ -220,6 +221,7 @@ const MovingFigure = React.memo(function MovingFigure({ type, paused }: { type: 
 });
 
 function Breath({ paused, seconds }: { paused: boolean; seconds: number }) {
+  const { t } = useLanguage();
   const { isDark, reduceMotion } = useAppTheme();
   const expansion = useAnimatedValue(0);
   const inhale = seconds % 8 < 4;
@@ -253,7 +255,7 @@ function Breath({ paused, seconds }: { paused: boolean; seconds: number }) {
           }]} />
         ))}
       </Animated.View>
-      <Text style={[styles.cue, isDark && darkStyles.textDark]}>{paused ? 'Paused' : inhale ? 'Inhale' : 'Exhale'}</Text>
+      <Text style={[styles.cue, isDark && darkStyles.textDark]}>{paused ? t("Paused") : inhale ? t("Inhale") : t("Exhale")}</Text>
     </View>
   );
 }
@@ -261,13 +263,14 @@ function Breath({ paused, seconds }: { paused: boolean; seconds: number }) {
 export default function WorkoutMotion({ type, paused, seconds }: {
   type: ActivityType; paused: boolean; seconds: number;
 }) {
+  const { t } = useLanguage();
   const { isDark } = useAppTheme();
   if (type === 'meditating') return <Breath paused={paused} seconds={seconds} />;
   return (
     <View style={styles.scene}>
       <MovingFigure type={type} paused={paused} />
       <Text style={[styles.hint, isDark && darkStyles.secondaryDark]}>
-        {paused ? 'Paused' : type === 'yoga' || type === 'strength' ? 'Move at your own pace' : 'Keep moving at your own pace'}
+        {paused ? t("Paused") : type === 'yoga' || type === 'strength' ? t("Move at your own pace") : t("Keep moving at your own pace")}
       </Text>
     </View>
   );

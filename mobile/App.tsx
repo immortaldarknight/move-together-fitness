@@ -1,6 +1,8 @@
+import { useAndroidHealth } from './src/useAndroidHealth';
+import { useLanguage } from './src/Language';
 import React from 'react';
 import { useEffect, useState } from 'react';
-import { Alert, AppState, ScrollView, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, AppState, Platform, ScrollView, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Pedometer } from 'expo-sensors';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -9,7 +11,7 @@ import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { MotionPressable } from './src/MotionPressable';
 import BottomTabBar, { type BottomTab } from './src/BottomTabBar';
-import { dayNumber, healthEarnings, rollingPoints, workoutEarnings, type Earnings } from './src/statPoints';
+import { androidEarnings, dayNumber, healthEarnings, rollingPoints, workoutEarnings, type Earnings } from './src/statPoints';
 import { readHealthKitData } from './src/healthKit';
 import type { HealthKitData } from './src/healthKit';
 import ActivityScreen from './src/ActivityScreen';
@@ -19,6 +21,9 @@ import { AccountGate } from './src/AccountGate';
 import { supabase } from './src/supabase';
 import StatPointsGauge from './src/StatPointsGauge';
 import { darkColors, darkStyles, metricShadows, ThemeProvider, useAppTheme } from './src/AppTheme';
+import { AccountId } from './src/WorkoutRecap';
+import { FriendsProvider } from './src/FriendsProvider';
+import FriendsScreen from './src/FriendsScreen';
 import MonthActivityCalendar from './src/MonthActivityCalendar';
 import { loadActivityHistory, saveActivityRecord, syncActivities, uploadActivities } from './src/activityHistory';
 import type { ActivityRecord } from './src/activityHistory';
@@ -26,6 +31,7 @@ import type { ActivityRecord } from './src/activityHistory';
 type StepState = 'not-connected' | 'loading' | 'connected' | 'unavailable' | 'denied' | 'error';
 type HealthKitState = 'not-connected' | 'loading' | 'connected' | 'needs-build' | 'error';
 type DaySteps = { date: Date; steps: number };
+const android = Platform.OS === 'android';
 type DetailMetricKey = 'activeCalories' | 'distanceKm' | 'sleepHours';
 const detailMetricInfo: Record<DetailMetricKey, { title: string; unit: string; label: string }> = {
   activeCalories: { title: 'Active calories', unit: 'kcal', label: 'calories burned' },
@@ -53,7 +59,7 @@ function useToday() {
   return today;
 }
 
-function useTodaySteps() {
+function useTodaySteps(recorded: HealthKitData | null) {
   const [steps, setSteps] = useState<number | null>(null);
   const [week, setWeek] = useState<DaySteps[]>([]);
   const [state, setState] = useState<StepState>('not-connected');
@@ -111,6 +117,10 @@ function useTodaySteps() {
     return () => clearInterval(timer);
   }, [state]);
 
+  if (recorded) {
+    const trackedWeek = recorded.days.slice(-7).map(day => ({ date: day.date, steps: day.steps ?? 0 }));
+    return { steps: recorded.days[recorded.days.length - 1].steps, week: trackedWeek, state: 'connected' as const, connect };
+  }
   return { steps, week, state, connect };
 }
 
@@ -179,6 +189,7 @@ function StepsDetailScreen({
   onBack: () => void;
   onConnect: () => void;
 }) {
+  const { t, locale } = useLanguage();
   const { isDark } = useAppTheme();
   const maxSteps = week.length ? Math.max(...week.map((day) => day.steps)) : 0;
   const minSteps = week.length ? Math.min(...week.map((day) => day.steps)) : 0;
@@ -187,28 +198,28 @@ function StepsDetailScreen({
   const latestSteps = week[week.length - 1]?.steps ?? 0;
   const growth = firstSteps === 0 ? '—' : `${latestSteps - firstSteps >= 0 ? '+' : ''}${Math.round(((latestSteps - firstSteps) / firstSteps) * 100)}%`;
   const mood = meanSteps === 0
-    ? { emoji: '🙂', title: 'Your step history is getting started', detail: 'A weekly comparison will appear as step data builds.' }
+    ? { emoji: '🙂', title: t("Your step history is getting started"), detail: t("A weekly comparison will appear as step data builds.") }
     : latestSteps >= meanSteps * 1.15
-      ? { emoji: '😄', title: 'You’re above your weekly average', detail: `${Math.round(latestSteps - meanSteps).toLocaleString()} steps above your 7-day average.` }
+      ? { emoji: '😄', title: t("You’re above your weekly average"), detail: t("{n} steps above your 7-day average.", { n: Math.round(latestSteps - meanSteps).toLocaleString(locale) }) }
       : latestSteps >= meanSteps * 0.85
-        ? { emoji: '🙂', title: 'You’re close to your weekly average', detail: `Your 7-day average is ${meanSteps.toLocaleString()} steps per day.` }
-        : { emoji: '😕', title: 'You’re below your weekly average so far', detail: `Today is still in progress. Your 7-day average is ${meanSteps.toLocaleString()} steps per day.` };
+        ? { emoji: '🙂', title: t("You’re close to your weekly average"), detail: t("Your 7-day average is {n} steps per day.", { n: meanSteps.toLocaleString(locale) }) }
+        : { emoji: '😕', title: t("You’re below your weekly average so far"), detail: t("Today is still in progress. Your 7-day average is {n} steps per day.", { n: meanSteps.toLocaleString(locale) }) };
 
   return (
     <SafeAreaView style={[styles.safe, isDark && styles.safeDark]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <ScrollView contentContainerStyle={styles.detailPage}>
         <MotionPressable onPress={onBack} style={styles.backButton} accessibilityRole="button">
-          <Text style={[styles.backText, isDark && styles.accentDark]}>‹  Home</Text>
+          <Text style={[styles.backText, isDark && styles.accentDark]}>{t("‹  Home")}</Text>
         </MotionPressable>
-        <Text style={[styles.eyebrow, isDark && styles.secondaryDark]}>ACTIVITY DETAIL</Text>
-        <Text style={[styles.detailTitle, isDark && styles.textDark]}>Steps</Text>
-        <Text style={[styles.detailSubtitle, isDark && styles.secondaryDark]}>Your movement over the last seven days</Text>
+        <Text style={[styles.eyebrow, isDark && styles.secondaryDark]}>{t("ACTIVITY DETAIL")}</Text>
+        <Text style={[styles.detailTitle, isDark && styles.textDark]}>{t("Steps")}</Text>
+        <Text style={[styles.detailSubtitle, isDark && styles.secondaryDark]}>{t("Your movement over the last seven days")}</Text>
 
         <View style={styles.todayCard}>
-          <Text style={[styles.metricLabel, styles.todayLabel]}>TODAY</Text>
-          <Text style={styles.todaySteps}>{steps === null ? '—' : Math.round(steps).toLocaleString()}</Text>
-          <Text style={styles.todayCaption}>steps · today is still in progress</Text>
+          <Text style={[styles.metricLabel, styles.todayLabel]}>{t("TODAY")}</Text>
+          <Text style={styles.todaySteps}>{steps === null ? '—' : Math.round(steps).toLocaleString(locale)}</Text>
+          <Text style={styles.todayCaption}>{t("steps · today is still in progress")}</Text>
         </View>
 
         {state === 'connected' && week.length > 0 && (
@@ -223,32 +234,32 @@ function StepsDetailScreen({
 
         {state === 'connected' && week.length > 0 ? (
           <View style={[styles.chartCard, isDark && styles.surfaceDark]}>
-            <Text style={[styles.chartTitle, isDark && styles.textDark]}>Daily steps</Text>
+            <Text style={[styles.chartTitle, isDark && styles.textDark]}>{t("Daily steps")}</Text>
             <View style={styles.chart}>
               {week.map((day, index) => {
                 const height = maxSteps === 0 ? 3 : Math.max(3, (day.steps / maxSteps) * 112);
                 return <View key={day.date.toISOString()} style={styles.chartColumn}>
-                  <Text style={[styles.barValue, isDark && styles.secondaryDark]}>{day.steps >= 1000 ? `${(day.steps / 1000).toFixed(1)}k` : day.steps}</Text>
+                  <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.barValue, isDark && styles.secondaryDark]}>{day.steps >= 1000 ? day.steps.toLocaleString(locale, { notation: 'compact', maximumFractionDigits: 1 }) : day.steps}</Text>
                   <View style={[styles.barTrack, isDark && styles.trackDark]}><View style={[styles.bar, isDark && styles.fillDark, { height }]} /></View>
-                  <Text style={[styles.barLabel, isDark && styles.secondaryDark]}>{index === 6 ? 'Today' : day.date.toLocaleDateString(undefined, { weekday: 'short' })}</Text>
+                  <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.barLabel, isDark && styles.secondaryDark]}>{index === 6 ? t("Today") : day.date.toLocaleDateString(locale, { weekday: 'short' })}</Text>
                 </View>;
               })}
             </View>
-            <Text style={[styles.chartFootnote, isDark && styles.secondaryDark]}>Today’s count may increase as you move.</Text>
+            <Text style={[styles.chartFootnote, isDark && styles.secondaryDark]}>{t("Today’s count may increase as you move.")}</Text>
             <View style={[styles.statGrid, isDark && styles.statGridDark]}>
-              <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>MAX</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{maxSteps.toLocaleString()}</Text></View>
-              <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>MIN</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{minSteps.toLocaleString()}</Text></View>
-              <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>MEAN</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{meanSteps.toLocaleString()}</Text></View>
-              <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>CHANGE</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{growth}</Text></View>
+              <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>{t("MAX")}</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{maxSteps.toLocaleString(locale)}</Text></View>
+              <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>{t("MIN")}</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{minSteps.toLocaleString(locale)}</Text></View>
+              <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>{t("MEAN")}</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{meanSteps.toLocaleString(locale)}</Text></View>
+              <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>{t("CHANGE")}</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{growth}</Text></View>
             </View>
-            <Text style={[styles.changeFootnote, isDark && styles.secondaryDark]}>Change compares the first day with today.</Text>
+            <Text style={[styles.changeFootnote, isDark && styles.secondaryDark]}>{t("Change compares the first day with today.")}</Text>
           </View>
         ) : (
           <View style={[styles.connectCard, isDark && styles.surfaceDark]}>
-            <Text style={[styles.connectTitle, isDark && styles.textDark]}>{state === 'denied' ? 'Step access is off' : state === 'unavailable' ? 'Step counter unavailable' : 'Connect iPhone steps'}</Text>
-            <Text style={[styles.connectCopy, isDark && styles.secondaryDark]}>Allow motion access to load your daily counts and build the seven-day graph.</Text>
+            <Text style={[styles.connectTitle, isDark && styles.textDark]}>{state === 'denied' ? t("Step access is off") : state === 'unavailable' ? t("Step counter unavailable") : t("Connect iPhone steps")}</Text>
+            <Text style={[styles.connectCopy, isDark && styles.secondaryDark]}>{t("Allow motion access to load your daily counts and build the seven-day graph.")}</Text>
             <MotionPressable style={styles.connectButton} onPress={onConnect} disabled={state === 'loading'}>
-              <Text style={styles.connectButtonText}>{state === 'loading' ? 'Connecting…' : state === 'denied' ? 'Try again' : 'Allow step access'}</Text>
+              <Text style={styles.connectButtonText}>{state === 'loading' ? t("Connecting…") : state === 'denied' ? t("Try again") : t("Allow step access")}</Text>
             </MotionPressable>
           </View>
         )}
@@ -270,8 +281,10 @@ function HealthMetricDetailScreen({
   onBack: () => void;
   onConnect: () => void;
 }) {
+  const { t, locale } = useLanguage();
   const { isDark } = useAppTheme();
-  const info = detailMetricInfo[metric];
+  const raw = detailMetricInfo[metric];
+  const info = { title: t(raw.title), label: t(raw.label), unit: t(raw.unit) };
   const days = data?.days.slice(-7) ?? [];
   const values = days.map((day) => day[metric]);
   const availableValues = values.filter((value): value is number => value !== null);
@@ -281,31 +294,31 @@ function HealthMetricDetailScreen({
   const min = availableValues.length ? Math.min(...availableValues) : null;
   const firstValue = values.find((value) => value !== null) ?? null;
   const lastValue = [...values].reverse().find((value) => value !== null) ?? null;
-  const formatValue = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: metric === 'distanceKm' || metric === 'sleepHours' ? 1 : 0 });
+  const formatValue = (value: number) => value.toLocaleString(locale, { maximumFractionDigits: metric === 'distanceKm' || metric === 'sleepHours' ? 1 : 0 });
   const change = firstValue === null || lastValue === null || firstValue === 0
     ? '—'
     : `${lastValue - firstValue >= 0 ? '+' : ''}${Math.round(((lastValue - firstValue) / firstValue) * 100)}%`;
   const mood = latestValue === null || mean === null || mean === 0
-    ? { emoji: '🙂', title: 'Your history is getting started', detail: `Apple Health can show your weekly ${info.label} here.` }
+    ? { emoji: '🙂', title: t("Your history is getting started"), detail: android ? t("No records yet. Check your fitness app’s Health Connect sync.") : t("Apple Health can show your weekly {metric} here.", { metric: info.label }) }
     : latestValue >= mean * 1.15
-      ? { emoji: '😄', title: `You’re above your weekly ${info.title.toLowerCase()} average`, detail: `${formatValue(latestValue - mean)} ${info.unit} above your daily average.` }
+      ? { emoji: '😄', title: t("You’re above your weekly {metric} average", { metric: info.title.toLowerCase() }), detail: t("{n} {unit} above your daily average.", { n: formatValue(latestValue - mean), unit: info.unit }) }
       : latestValue >= mean * 0.85
-        ? { emoji: '🙂', title: `You’re close to your weekly ${info.title.toLowerCase()} average`, detail: `Your average is ${formatValue(mean)} ${info.unit} per day.` }
-        : { emoji: '😕', title: `You’re below your weekly ${info.title.toLowerCase()} average so far`, detail: metric === 'sleepHours' ? `Last night was below your 7-day average of ${formatValue(mean)} hours.` : `Today is still in progress. Your average is ${formatValue(mean)} ${info.unit} per day.` };
+        ? { emoji: '🙂', title: t("You’re close to your weekly {metric} average", { metric: info.title.toLowerCase() }), detail: t("Your average is {n} {unit} per day.", { n: formatValue(mean), unit: info.unit }) }
+        : { emoji: '😕', title: t("You’re below your weekly {metric} average so far", { metric: info.title.toLowerCase() }), detail: metric === 'sleepHours' ? t("Last night was below your 7-day average of {n} hours.", { n: formatValue(mean) }) : t("Today is still in progress. Your average is {n} {unit} per day.", { n: formatValue(mean), unit: info.unit }) };
 
   return (
     <SafeAreaView style={[styles.safe, isDark && styles.safeDark]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <ScrollView contentContainerStyle={styles.detailPage}>
-        <MotionPressable onPress={onBack} style={styles.backButton} accessibilityRole="button"><Text style={[styles.backText, isDark && styles.accentDark]}>‹  Home</Text></MotionPressable>
-        <Text style={[styles.eyebrow, isDark && styles.secondaryDark]}>ACTIVITY DETAIL</Text>
+        <MotionPressable onPress={onBack} style={styles.backButton} accessibilityRole="button"><Text style={[styles.backText, isDark && styles.accentDark]}>{t("‹  Home")}</Text></MotionPressable>
+        <Text style={[styles.eyebrow, isDark && styles.secondaryDark]}>{t("ACTIVITY DETAIL")}</Text>
         <Text style={[styles.detailTitle, isDark && styles.textDark]}>{info.title}</Text>
-        <Text style={[styles.detailSubtitle, isDark && styles.secondaryDark]}>Your {info.label} over the last seven days</Text>
+        <Text style={[styles.detailSubtitle, isDark && styles.secondaryDark]}>{t("Your {metric} over the last seven days", { metric: info.label })}</Text>
 
         <View style={styles.todayCard}>
-          <Text style={[styles.metricLabel, styles.todayLabel]}>{metric === 'sleepHours' ? 'LAST NIGHT' : 'TODAY'}</Text>
+          <Text style={[styles.metricLabel, styles.todayLabel]}>{metric === 'sleepHours' ? t("LAST NIGHT") : t("TODAY")}</Text>
           <Text style={styles.todaySteps}>{latestValue === null ? '—' : formatValue(latestValue)}</Text>
-          <Text style={styles.todayCaption}>{metric === 'sleepHours' ? 'hours asleep' : `${info.unit} · today is still in progress`}</Text>
+          <Text style={styles.todayCaption}>{metric === 'sleepHours' ? t("hours asleep") : t("{unit} · today is still in progress", { unit: info.unit })}</Text>
         </View>
 
         {state === 'connected' && availableValues.length > 0 ? (
@@ -315,33 +328,35 @@ function HealthMetricDetailScreen({
               <View style={styles.moodCopy}><Text style={[styles.moodTitle, isDark && styles.textDark]}>{mood.title}</Text><Text style={[styles.moodDetail, isDark && styles.secondaryDark]}>{mood.detail}</Text></View>
             </View>
             <View style={[styles.chartCard, isDark && styles.surfaceDark]}>
-              <Text style={[styles.chartTitle, isDark && styles.textDark]}>Daily {info.title.toLowerCase()}</Text>
+              <Text style={[styles.chartTitle, isDark && styles.textDark]}>{t("Daily {metric}", { metric: info.title.toLowerCase() })}</Text>
               <View style={styles.chart}>
                 {days.map((day, index) => {
                   const value = day[metric];
                   const height = value === null || max === null || max === 0 ? 3 : Math.max(3, (value / max) * 112);
                   return <View key={day.date.toISOString()} style={styles.chartColumn}>
-                    <Text style={[styles.barValue, isDark && styles.secondaryDark]}>{value === null ? '—' : value >= 1000 ? `${(value / 1000).toFixed(1)}k` : value.toFixed(metric === 'distanceKm' || metric === 'sleepHours' ? 1 : 0)}</Text>
+                    <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.barValue, isDark && styles.secondaryDark]}>{value === null ? '—' : value >= 1000 ? value.toLocaleString(locale, { notation: 'compact', maximumFractionDigits: 1 }) : value.toFixed(metric === 'distanceKm' || metric === 'sleepHours' ? 1 : 0)}</Text>
                     <View style={[styles.barTrack, isDark && styles.trackDark]}><View style={[styles.bar, isDark && styles.fillDark, { height }]} /></View>
-                    <Text style={[styles.barLabel, isDark && styles.secondaryDark]}>{index === days.length - 1 ? 'Today' : day.date.toLocaleDateString(undefined, { weekday: 'short' })}</Text>
+                    <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.barLabel, isDark && styles.secondaryDark]}>{index === days.length - 1 ? t("Today") : day.date.toLocaleDateString(locale, { weekday: 'short' })}</Text>
                   </View>;
                 })}
               </View>
-              <Text style={[styles.chartFootnote, isDark && styles.secondaryDark]}>Today’s value may change as the day continues.</Text>
+              <Text style={[styles.chartFootnote, isDark && styles.secondaryDark]}>{t("Today’s value may change as the day continues.")}</Text>
               <View style={[styles.statGrid, isDark && styles.statGridDark]}>
-                <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>MAX</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{max === null ? '—' : formatValue(max)}</Text></View>
-                <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>MIN</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{min === null ? '—' : formatValue(min)}</Text></View>
-                <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>MEAN</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{mean === null ? '—' : formatValue(mean)}</Text></View>
-                <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>CHANGE</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{change}</Text></View>
+                <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>{t("MAX")}</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{max === null ? '—' : formatValue(max)}</Text></View>
+                <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>{t("MIN")}</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{min === null ? '—' : formatValue(min)}</Text></View>
+                <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>{t("MEAN")}</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{mean === null ? '—' : formatValue(mean)}</Text></View>
+                <View style={styles.statItem}><Text style={[styles.statLabel, isDark && styles.secondaryDark]}>{t("CHANGE")}</Text><Text style={[styles.statValue, isDark && styles.textDark]}>{change}</Text></View>
               </View>
-              <Text style={[styles.changeFootnote, isDark && styles.secondaryDark]}>Change compares the first and latest available days. Units: {info.unit}.</Text>
+              <Text style={[styles.changeFootnote, isDark && styles.secondaryDark]}>{t("Change compares the first and latest available days. Units: {unit}.", { unit: info.unit })}</Text>
             </View>
           </>
+        ) : android ? (
+          <Text style={[styles.note, isDark && styles.secondaryDark]}>{t("No records yet. Check your fitness app’s Health Connect sync.")}</Text>
         ) : (
           <View style={[styles.connectCard, isDark && styles.surfaceDark]}>
-            <Text style={[styles.connectTitle, isDark && styles.textDark]}>{state === 'needs-build' ? 'HealthKit needs a development build' : state === 'error' ? 'Could not read Apple Health' : 'Connect Apple Health'}</Text>
-            <Text style={[styles.connectCopy, isDark && styles.secondaryDark]}>{state === 'needs-build' ? 'Expo Go cannot load HealthKit. This metric needs an iOS development build.' : `Allow Apple Health to share ${info.label} so the weekly graph can be calculated.`}</Text>
-            {state !== 'needs-build' && <MotionPressable style={styles.connectButton} onPress={onConnect} disabled={state === 'loading'}><Text style={styles.connectButtonText}>{state === 'loading' ? 'Connecting…' : state === 'error' ? 'Try again' : 'Connect Apple Health'}</Text></MotionPressable>}
+            <Text style={[styles.connectTitle, isDark && styles.textDark]}>{state === 'needs-build' ? t("HealthKit needs a development build") : state === 'error' ? t("Could not read Apple Health") : t("Connect Apple Health")}</Text>
+            <Text style={[styles.connectCopy, isDark && styles.secondaryDark]}>{state === 'needs-build' ? t("Expo Go cannot load HealthKit. This metric needs an iOS development build.") : t("Allow Apple Health to share {metric} so the weekly graph can be calculated.", { metric: info.label })}</Text>
+            {state !== 'needs-build' && <MotionPressable style={styles.connectButton} onPress={onConnect} disabled={state === 'loading'}><Text style={styles.connectButtonText}>{state === 'loading' ? t("Connecting…") : state === 'error' ? t("Try again") : t("Connect Apple Health")}</Text></MotionPressable>}
           </View>
         )}
       </ScrollView>
@@ -354,7 +369,13 @@ export default function App() {
     <SafeAreaProvider>
       <AccountGate>{session => (
         <ThemeProvider userId={session.user.id}>
-          <ProfileGate session={session}>{account => <AppContent {...account} />}</ProfileGate>
+          <ProfileGate session={session}>{account =>
+            <AccountId.Provider value={account.profile.id}>
+              <FriendsProvider key={account.profile.id} userId={account.profile.id}>
+                <AppContent {...account} />
+              </FriendsProvider>
+            </AccountId.Provider>
+          }</ProfileGate>
         </ThemeProvider>
       )}</AccountGate>
     </SafeAreaProvider>
@@ -371,7 +392,7 @@ function useEarnings(history: ActivityRecord[], health: HealthKitData | null, us
   }, []);
   useEffect(() => {
     if (!health || !saved) return;
-    const updated = healthEarnings(health.days, saved);
+    const updated = android ? androidEarnings(health.days, saved) : healthEarnings(health.days, saved);
     if (Object.keys(updated).every(key => updated[Number(key)] === saved[Number(key)])) return;
     setSaved(updated);
     void AsyncStorage.setItem(earningsKey, JSON.stringify(updated)).catch(() => {});
@@ -387,27 +408,50 @@ function mergeHistory(current: ActivityRecord[], incoming: ActivityRecord[]) {
 }
 
 function AppContent({ profile, onSaved }: { profile: Profile; onSaved: (p: Profile) => void }) {
+  const { t, locale } = useLanguage();
   const { isDark } = useAppTheme();
   const { width: screenWidth, fontScale } = useWindowDimensions();
   const wideLayout = screenWidth >= 760;
   const availableWidth = (Math.min(900, screenWidth) - 44) / Math.max(1, fontScale);
-  const metricColumns = wideLayout && availableWidth >= 540 ? 3 : availableWidth >= 324 ? 2 : 1;
+  const metricColumns = android && availableWidth >= 324 ? 2 : wideLayout && availableWidth >= 540 ? 3 : availableWidth >= 324 ? 2 : 1;
   const [activeTab, setActiveTab] = useState<BottomTab>('Home');
   const [activityHistory, setActivityHistory] = useState<ActivityRecord[]>([]);
   const today = useToday();
-  const todayHeading = today.toLocaleDateString(undefined, {
+  const todayHeading = today.toLocaleDateString(locale, {
     weekday: 'long', month: 'long', day: 'numeric',
   }).toUpperCase();
   const monthHistory = React.useMemo(() => activityHistory.filter(record => {
     const start = new Date(record.startedAt);
     return start.getFullYear() === today.getFullYear() && start.getMonth() === today.getMonth();
   }), [activityHistory, today]);
-  const { steps, week, state, connect } = useTodaySteps();
+  // Android's Expo pedometer provides live steps only. Use saved workouts for history.
+  const recorded = React.useMemo<HealthKitData | null>(() => {
+    if (!android) return null;
+    const days = Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(today);
+      date.setDate(date.getDate() - 6 + index);
+      return { date, steps: 0, distanceKm: 0, sleepHours: null, activeCalories: null };
+    });
+    for (const workout of activityHistory) {
+      const day = days[6 + dayNumber(new Date(workout.startedAt)) - dayNumber(today)];
+      if (day) {
+        day.steps += workout.steps ?? 0;
+        day.distanceKm += workout.distanceKm ?? 0;
+      }
+    }
+    return { days, weightKg: null, heightCm: null };
+  }, [activityHistory, today]);
+  const hc = useAndroidHealth(profile.id, activeTab === 'Home');
+  const daily = hc.snapshot?.data ?? recorded;
+  const { steps, week, state, connect } = useTodaySteps(daily);
   const [showStepsDetail, setShowStepsDetail] = useState(false);
   const [showCoach, setShowCoach] = useState(false);
   const [selectedMetric, setSelectedMetric] = useState<DetailMetricKey | null>(null);
   const [healthKitState, setHealthKitState] = useState<HealthKitState>('not-connected');
-  const [healthData, setHealthData] = useState<HealthKitData | null>(null);
+  const [appleData, setHealthData] = useState<HealthKitData | null>(null);
+  const healthData = android ? hc.snapshot?.data ?? null : appleData;
+  const hasActivity = hc.snapshot?.data.days.slice(-7).some(d =>
+    d.steps != null || d.activeCalories != null || d.distanceKm != null);
   useEffect(() => {
     let live = true;
     let syncing = false;
@@ -427,21 +471,38 @@ function AppContent({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
     const listener = AppState.addEventListener('change', state => { if (state === 'active') void sync(); });
     return () => { live = false; listener.remove(); };
   }, [profile.id]);
-  const todayHealth = healthData?.days.find(day => day.date.getTime() === today.getTime());
+  const todayHealth = (healthData ?? recorded)?.days.find(day => day.date.getTime() === today.getTime());
   const displayedSteps = todayHealth?.steps ?? steps;
-  const stepsLabel = displayedSteps === null ? '—' : Math.round(displayedSteps).toLocaleString();
+  const stepsLabel = displayedSteps === null ? '—' : Math.round(displayedSteps).toLocaleString(locale);
   const stepProgress = displayedSteps === null ? 0 : Math.min(100, (displayedSteps / 10_000) * 100);
   const { ledger, partial } = useEarnings(activityHistory, healthData, profile.id);
   const weekScore = rollingPoints(ledger, dayNumber(today));
   const score = weekScore.points;
   useEffect(() => {
-    if (!supabase || partial || score == null || profile.stat_points === score) return;
-    void supabase.from('profiles').update({ stat_points: score }).eq('id', profile.id);
-  }, [profile.id, profile.stat_points, score, partial]);
-  const connected = healthKitState === 'connected';
+    const client = supabase;
+    if (!client || partial || score == null || profile.stat_points === score) return;
+    const abort = new AbortController();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let delay = 10_000;
+    const publish = async () => {
+      // PostgREST requests run only when awaited. Keep retries tied to this
+      // account and balance, so a later sync supersedes the previous request.
+      const { error } = await client.from('profiles').update({ stat_points: score })
+        .eq('id', profile.id).abortSignal(abort.signal).select('stat_points').single();
+      if (abort.signal.aborted) return;
+      if (!error) onSaved({ ...profile, stat_points: score });
+      else {
+        retry = setTimeout(publish, delay);
+        delay = Math.min(delay * 2, 300_000);
+      }
+    };
+    void publish();
+    return () => { abort.abort(); clearTimeout(retry); };
+  }, [profile, onSaved, score, partial]);
+  const connected = android ? hc.state === 'connected' : healthKitState === 'connected';
 
   useEffect(() => {
-    if (Constants.appOwnership === 'expo' || (!connected && (partial || healthKitState !== 'not-connected'))) return;
+    if (android || Constants.appOwnership === 'expo' || (!connected && (partial || healthKitState !== 'not-connected'))) return;
     let active = true;
     const refresh = () => {
       void readHealthKitData(false).then(data => {
@@ -481,18 +542,22 @@ function AppContent({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
       const updated = await saveActivityRecord(profile.id, record);
       setActivityHistory(current => mergeHistory(current, updated));
     } catch {
-      Alert.alert('Workout could not be saved on this phone.');
+      Alert.alert(t("Workout could not be saved on this phone."));
       return;
     }
     try {
       await uploadActivities(profile.id, [record]);
     } catch {
-      Alert.alert('Workout saved on this phone', 'Cloud backup will retry when you reopen the app.');
+      Alert.alert(t("Workout saved on this phone"), t("Cloud backup will retry when you reopen the app."));
     }
   };
   const handleTabPress = (tab: BottomTab) => {
-    if (tab === 'Home' || tab === 'Activity' || tab === 'Profile') setActiveTab(tab);
+    setActiveTab(tab);
   };
+
+  if (activeTab === 'Friends') {
+    return <FriendsScreen me={profile} score={partial ? profile.stat_points : score} onTabPress={handleTabPress} />;
+  }
 
   if (activeTab === 'Profile') {
     return <ProfileScreen score={score} partial={partial} onTabPress={handleTabPress}
@@ -519,7 +584,7 @@ function AppContent({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
     return <StepsDetailScreen steps={steps} week={week} state={state} onBack={() => setShowStepsDetail(false)} onConnect={connect} />;
   }
   if (selectedMetric) {
-    return <HealthMetricDetailScreen metric={selectedMetric} data={healthData} state={healthKitState} onBack={() => setSelectedMetric(null)} onConnect={connectHealthKit} />;
+    return <HealthMetricDetailScreen metric={selectedMetric} data={healthData ?? recorded} state={android ? 'connected' : healthKitState} onBack={() => setSelectedMetric(null)} onConnect={connectHealthKit} />;
   }
 
   return (
@@ -527,57 +592,82 @@ function AppContent({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <ScrollView contentContainerStyle={[styles.page, wideLayout && styles.pageWide]}>
           <View style={styles.header}>
-          <View><Text style={[styles.eyebrow, isDark && styles.secondaryDark]}>{todayHeading}</Text><Text style={[styles.title, isDark && styles.textDark]}>Your day</Text></View>
+          <View><Text style={[styles.eyebrow, isDark && styles.secondaryDark]}>{todayHeading}</Text><Text style={[styles.title, isDark && styles.textDark]}>{t("Your day")}</Text></View>
         </View>
 
         <View style={styles.scoreCard}>
-          <View style={styles.scoreTop}><Text style={styles.cardEyebrow}>LAST 7 DAYS</Text><Text style={styles.demoTag}>{score === null ? 'Waiting for data' : partial ? 'Workout subtotal' : connected ? 'Apple Health' : 'Last sync'}</Text></View>
+          <View style={styles.scoreTop}><Text style={styles.cardEyebrow}>{t("LAST 7 DAYS")}</Text><Text style={styles.demoTag}>{score === null ? t("Waiting for data") : partial ? t("Workout subtotal") : connected ? android ? "Health Connect" : t("Apple Health") : t("Last sync")}</Text></View>
           <StatPointsGauge value={score} light />
           <Text style={styles.scoreHint}>{score === null
-            ? 'Record a walk or connect Apple Health to start earning points.'
-            : `${weekScore.earned} earned today · ${weekScore.expired} expired\n${weekScore.expiresTomorrow} expire tomorrow`}</Text>
-          {partial && score != null && <Text style={styles.scoreHint}>Workout steps and distance only. Connect Apple Health for full Stat Points.</Text>}
+            ? android ? hc.snapshot ? t("Waiting for data") : t("Record a walk to start earning points.") : t("Record a walk or connect Apple Health to start earning points.")
+            : t("{earned} earned today · {expired} expired\n{tomorrow} expire tomorrow", { earned: weekScore.earned, expired: weekScore.expired, tomorrow: weekScore.expiresTomorrow })}</Text>
+          {partial && score != null && <Text style={styles.scoreHint}>{android ? t("Includes only steps and distance recorded during workouts.") : t("Workout steps and distance only. Connect Apple Health for full Stat Points.")}</Text>}
         </View>
+
+        {android && (
+          <View style={[styles.connectCard, isDark && styles.surfaceDark]}>
+            <Text style={[styles.connectTitle, isDark && styles.textDark]}>Health Connect</Text>
+            <Text style={[styles.connectCopy, isDark && styles.secondaryDark]}>
+              {hc.state === 'unsupported' ? t("Health Connect is unavailable on this device.")
+                : hc.state === 'install' ? t("Install or update Health Connect, then return here.")
+                : hc.state === 'denied' ? t("Allow access in Health Connect, then reconnect.")
+                : hc.state === 'error' ? t("Sync failed. Check Health Connect and try again.")
+                : !hc.snapshot ? t("Read steps, distance and active calories for your public score. Sleep, weight and height are optional. They do not affect your score.")
+                : !hasActivity ? t("No records yet. Check your fitness app’s Health Connect sync.")
+                : t("Your score uses synced activity only. Missing metrics earn no points.")}
+            </Text>
+            {hc.state !== 'unsupported' && <MotionPressable style={styles.connectButton}
+              onPress={hc.connect} disabled={hc.state === 'loading'}>
+              <Text style={styles.connectButtonText}>
+                {hc.state === 'loading' ? t("Connecting…") : hc.state === 'install' ? t("Get Health Connect")
+                  : hc.state === 'denied' ? t("Open settings") : hc.snapshot ? t("Manage access") : t("Connect Health Connect")}
+              </Text>
+            </MotionPressable>}
+            {hc.snapshot && <MotionPressable onPress={hc.refresh} style={styles.backButton}>
+              <Text style={[styles.backText, isDark && styles.accentDark]}>{t("Sync now")}</Text>
+            </MotionPressable>}
+          </View>
+        )}
 
         <MotionPressable motion="card" style={[styles.coachCard, isDark && styles.coachCardDark]} onPress={() => setShowCoach(true)} accessibilityRole="button">
           <View style={styles.coachIcon}><Ionicons name="sparkles" size={19} color="#315D46" /></View>
-          <View style={styles.coachCopy}><Text style={[styles.coachTitle, isDark && styles.textDark]}>Your fitness coach</Text><Text style={[styles.coachSubtitle, isDark && styles.secondaryDark]}>Get Stat Points tips or plan a gym routine</Text></View>
+          <View style={styles.coachCopy}><Text style={[styles.coachTitle, isDark && styles.textDark]}>{t("Your fitness coach")}</Text><Text style={[styles.coachSubtitle, isDark && styles.secondaryDark]}>{t("Get Stat Points tips or plan a gym routine")}</Text></View>
           <Ionicons name="chevron-forward" size={19} color={isDark ? darkColors.accent : '#567360'} />
         </MotionPressable>
 
-        <View style={styles.sectionHeading}><Text style={[styles.sectionTitle, isDark && styles.textDark]}>Activity today</Text><Text style={[styles.sectionLink, isDark && styles.accentDark]}>iPhone steps</Text></View>
+        <View style={styles.sectionHeading}><Text style={[styles.sectionTitle, isDark && styles.textDark]}>{t("Activity today")}</Text><Text style={[styles.sectionLink, isDark && styles.accentDark]}>{android ? hc.snapshot ? "Health Connect" : t("Saved workouts") : t("iPhone steps")}</Text></View>
         <View style={styles.metrics}>
-          <Metric columns={metricColumns} featured label="Steps" value={stepsLabel} unit="steps" progress={stepProgress} onPress={() => setShowStepsDetail(true)} />
-          <Metric columns={metricColumns} label="Active calories" value={todayHealth?.activeCalories == null ? '—' : Math.round(todayHealth.activeCalories).toLocaleString()} unit={todayHealth?.activeCalories == null ? 'HealthKit needed' : 'kcal'} progress={todayHealth?.activeCalories == null ? 0 : Math.min(100, todayHealth.activeCalories / 6)} onPress={() => setSelectedMetric('activeCalories')} />
-          <Metric columns={metricColumns} label="Distance" value={todayHealth?.distanceKm == null ? '—' : todayHealth.distanceKm.toFixed(1)} unit={todayHealth?.distanceKm == null ? 'HealthKit needed' : 'km'} progress={todayHealth?.distanceKm == null ? 0 : todayHealth.distanceKm / 8 * 100} onPress={() => setSelectedMetric('distanceKm')} />
-          <Metric columns={metricColumns} spanRow label="Sleep" value={todayHealth?.sleepHours == null ? '—' : todayHealth.sleepHours.toFixed(1)} unit={todayHealth?.sleepHours == null ? 'HealthKit needed' : 'hrs'} progress={todayHealth?.sleepHours == null ? 0 : Math.min(100, todayHealth.sleepHours / 8 * 100)} onPress={() => setSelectedMetric('sleepHours')} />
-          <Metric columns={metricColumns} label="Weight" value={healthData?.weightKg == null ? '—' : healthData.weightKg.toFixed(1)} unit={healthData?.weightKg == null ? 'HealthKit needed' : 'kg'} />
-          <Metric columns={metricColumns} label="Height" value={healthData?.heightCm == null ? '—' : Math.round(healthData.heightCm).toString()} unit={healthData?.heightCm == null ? 'HealthKit needed' : 'cm'} />
+          <Metric columns={metricColumns} featured={!android} label={t("Steps")} value={stepsLabel} unit={t("steps")} progress={stepProgress} onPress={() => setShowStepsDetail(true)} />
+          {(!android || hc.snapshot) && <Metric columns={metricColumns} label={t("Active calories")} value={todayHealth?.activeCalories == null ? '—' : Math.round(todayHealth.activeCalories).toLocaleString(locale)} unit={todayHealth?.activeCalories == null ? (android ? "" : t("HealthKit needed")) : t("kcal")} progress={todayHealth?.activeCalories == null ? 0 : Math.min(100, todayHealth.activeCalories / 6)} onPress={() => setSelectedMetric('activeCalories')} />}
+          <Metric columns={metricColumns} label={t("Distance")} value={todayHealth?.distanceKm == null ? '—' : todayHealth.distanceKm.toFixed(1)} unit={todayHealth?.distanceKm == null ? (android ? "" : t("HealthKit needed")) : t("km")} progress={todayHealth?.distanceKm == null ? 0 : todayHealth.distanceKm / 8 * 100} onPress={() => setSelectedMetric('distanceKm')} />
+          {(!android || hc.snapshot) && <Metric columns={metricColumns} spanRow label={t("Sleep")} value={todayHealth?.sleepHours == null ? '—' : todayHealth.sleepHours.toFixed(1)} unit={todayHealth?.sleepHours == null ? (android ? "" : t("HealthKit needed")) : t("hrs")} progress={todayHealth?.sleepHours == null ? 0 : Math.min(100, todayHealth.sleepHours / 8 * 100)} onPress={() => setSelectedMetric('sleepHours')} />}
+          {(!android || hc.snapshot) && <Metric columns={metricColumns} label={t("Weight")} value={healthData?.weightKg == null ? '—' : healthData.weightKg.toFixed(1)} unit={healthData?.weightKg == null ? (android ? "" : t("HealthKit needed")) : t("kg")} />}
+          {(!android || hc.snapshot) && <Metric columns={metricColumns} label={t("Height")} value={healthData?.heightCm == null ? '—' : Math.round(healthData.heightCm).toString()} unit={healthData?.heightCm == null ? (android ? "" : t("HealthKit needed")) : t("cm")} />}
         </View>
 
-        {healthKitState !== 'connected' && (
+        {!android && healthKitState !== 'connected' && (
           <View style={[styles.connectCard, isDark && styles.surfaceDark]}>
-            <Text style={[styles.connectTitle, isDark && styles.textDark]}>{healthKitState === 'needs-build' ? 'HealthKit needs a development build' : healthKitState === 'error' ? 'Could not read Apple Health' : 'Connect Apple Health'}</Text>
-            <Text style={[styles.connectCopy, isDark && styles.secondaryDark]}>{healthKitState === 'needs-build' ? 'Expo Go cannot load HealthKit. The native integration is configured, but needs an iOS development build.' : 'Read steps, active calories, walking distance, height, and weight from Apple Health. You choose which data to allow.'}</Text>
+            <Text style={[styles.connectTitle, isDark && styles.textDark]}>{healthKitState === 'needs-build' ? t("HealthKit needs a development build") : healthKitState === 'error' ? t("Could not read Apple Health") : t("Connect Apple Health")}</Text>
+            <Text style={[styles.connectCopy, isDark && styles.secondaryDark]}>{healthKitState === 'needs-build' ? t("Expo Go cannot load HealthKit. The native integration is configured, but needs an iOS development build.") : t("Read steps, active calories, walking distance, height, and weight from Apple Health. You choose which data to allow.")}</Text>
             {healthKitState !== 'needs-build' && <MotionPressable style={styles.connectButton} onPress={connectHealthKit} disabled={healthKitState === 'loading'}>
-              <Text style={styles.connectButtonText}>{healthKitState === 'loading' ? 'Connecting…' : healthKitState === 'error' ? 'Try again' : 'Connect Apple Health'}</Text>
+              <Text style={styles.connectButtonText}>{healthKitState === 'loading' ? t("Connecting…") : healthKitState === 'error' ? t("Try again") : t("Connect Apple Health")}</Text>
             </MotionPressable>}
           </View>
         )}
 
         {state !== 'connected' && (
           <View style={[styles.connectCard, isDark && styles.surfaceDark]}>
-            <Text style={[styles.connectTitle, isDark && styles.textDark]}>{state === 'denied' ? 'Step access is off' : state === 'unavailable' ? 'Step counter unavailable' : state === 'error' ? 'Could not read steps' : 'Connect iPhone steps'}</Text>
-            <Text style={[styles.connectCopy, isDark && styles.secondaryDark]}>We’ll ask iOS for permission to read today’s step count. This does not connect Apple Watch health data.</Text>
+            <Text style={[styles.connectTitle, isDark && styles.textDark]}>{state === 'denied' ? t("Step access is off") : state === 'unavailable' ? t("Step counter unavailable") : state === 'error' ? t("Could not read steps") : t("Connect iPhone steps")}</Text>
+            <Text style={[styles.connectCopy, isDark && styles.secondaryDark]}>{t("We’ll ask iOS for permission to read today’s step count. This does not connect Apple Watch health data.")}</Text>
             <MotionPressable style={styles.connectButton} onPress={connect} disabled={state === 'loading'}>
-              <Text style={styles.connectButtonText}>{state === 'loading' ? 'Connecting…' : state === 'denied' ? 'Try again' : 'Allow step access'}</Text>
+              <Text style={styles.connectButtonText}>{state === 'loading' ? t("Connecting…") : state === 'denied' ? t("Try again") : t("Allow step access")}</Text>
             </MotionPressable>
           </View>
         )}
 
-        <View style={styles.sectionHeading}><Text style={[styles.sectionTitle, isDark && styles.textDark]}>Activity calendar</Text><Text style={[styles.sectionLink, isDark && styles.accentDark]}>{monthHistory.length} logged</Text></View>
+        <View style={styles.sectionHeading}><Text style={[styles.sectionTitle, isDark && styles.textDark]}>{t("Activity calendar")}</Text><Text style={[styles.sectionLink, isDark && styles.accentDark]}>{monthHistory.length} {t("logged")}</Text></View>
         <MonthActivityCalendar key={today.getMonth()} history={activityHistory} current={today} ledger={ledger} partial={partial} />
-        <Text style={[styles.note, isDark && styles.secondaryDark]}>Step counts can come from iPhone motion data. Apple Health may also provide activity and body measurements after the native build is installed.</Text>
+        {!android && <Text style={[styles.note, isDark && styles.secondaryDark]}>{t("Step counts can come from iPhone motion data. Apple Health may also provide activity and body measurements after the native build is installed.")}</Text>}
       </ScrollView>
       <BottomTabBar activeTab="Home" onTabPress={handleTabPress} />
     </SafeAreaView>

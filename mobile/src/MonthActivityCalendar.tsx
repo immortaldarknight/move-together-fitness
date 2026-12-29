@@ -1,5 +1,6 @@
+import { useLanguage, type Translate } from './Language';
 import React, { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { ActivityRecord, ActivityType } from './activityHistory';
@@ -16,10 +17,10 @@ const tones: Record<ActivityType, [string, string]> = {
   meditating: ['#96600B', '#F6CA77'],
 };
 
-function duration(seconds: number) {
+function duration(seconds: number, t: Translate) {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor(seconds / 60) % 60;
-  return [hours && `${hours}h`, minutes && `${minutes}m`, !hours && seconds % 60 && `${seconds % 60}s`].filter(Boolean).join(' ') || '0m';
+  return [hours && `${hours} ${t("hr")}`, minutes && `${minutes} ${t("min")}`, !hours && seconds % 60 && `${seconds % 60} ${t("sec")}`].filter(Boolean).join(' ') || '0 ' + t('min');
 }
 
 const circumference = Math.PI * 28;
@@ -100,12 +101,13 @@ function DayMark({ day, view, longest }: { day: CalendarDay; view: CalendarView;
 type Props = { current: Date; history: ActivityRecord[]; ledger: Earnings; partial: boolean };
 
 export default React.memo(function MonthActivityCalendar({ current, history, ledger, partial }: Props) {
+  const { t, locale } = useLanguage();
   const { isDark } = useAppTheme();
   const [selection, setSelection] = useState<number | null>(null);
   const [view, setView] = useState<CalendarView>('Rings');
   const [workout, setWorkout] = useState<ActivityRecord | null>(null);
   const { days, longest, bestStreak, recordDays } = React.useMemo(
-    () => calendarData(current, history, ledger), [current, history, ledger],
+    () => calendarData(current, history, ledger, t), [current, history, ledger, t],
   );
   const year = current.getFullYear();
   const month = current.getMonth();
@@ -118,23 +120,23 @@ export default React.memo(function MonthActivityCalendar({ current, history, led
   const ink = isDark && darkStyles.textDark;
   const muted = isDark && darkStyles.secondaryDark;
   const hint = {
-    Rings: longest ? `Full ring = ${duration(longest)} · Tap a day for details` : 'Save a workout to start your first ring.',
-    Streaks: bestStreak ? `Best streak reached this month · ${bestStreak} ${bestStreak === 1 ? 'day' : 'days'}` : 'Log workouts on consecutive days to build a streak.',
-    Heat: 'Workout minutes · Stronger color means more time.',
+    Rings: longest ? t("Full ring = {time} · Tap a day for details", { time: duration(longest, t) }) : t("Save a workout to start your first ring."),
+    Streaks: bestStreak ? t("Best streak reached this month · {n} {days}", { n: bestStreak, days: bestStreak === 1 ? t("day") : t("days") }) : t("Log workouts on consecutive days to build a streak."),
+    Heat: t("Workout minutes · Stronger color means more time."),
     Points: partial
-      ? '7-day subtotal from workout steps and distance. Full Stat Points need Apple Health.'
-      : 'Each total includes that day and the six days before it.',
+      ? Platform.OS === "android" ? t("Includes only steps and distance recorded during workouts.") : t("7-day subtotal from workout steps and distance. Full Stat Points need Apple Health.")
+      : t("Each total includes that day and the six days before it."),
   };
   return (
     <View style={[styles.card, isDark && darkStyles.surfaceDark]}>
       <View style={styles.header}>
-        <Text accessibilityRole="header" style={[styles.title, ink]}>{current.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</Text>
+        <Text accessibilityRole="header" style={[styles.title, ink]}>{current.toLocaleDateString(locale, { month: 'long', year: 'numeric' })}</Text>
         {nextRecord && (
           <MotionPressable style={styles.crownButton} accessibilityRole="button"
-            accessibilityLabel={`${recordDays.length} record days. Jump to the next personal best`}
+            accessibilityLabel={t("{n} record days. Jump to the next personal best", { n: recordDays.length })}
             haptic="selection" onPress={() => { setView('Rings'); setSelection(nextRecord.date); }}>
             <MaterialCommunityIcons name="crown" size={18} color={gold(isDark)} />
-            <Text style={[styles.badgeText, { color: gold(isDark) }]}>{recordDays.length} {recordDays.length === 1 ? 'record day' : 'record days'}</Text>
+            <Text style={[styles.badgeText, { color: gold(isDark) }]}>{recordDays.length} {recordDays.length === 1 ? t("record day") : t("record days")}</Text>
           </MotionPressable>
         )}
       </View>
@@ -145,28 +147,28 @@ export default React.memo(function MonthActivityCalendar({ current, history, led
             <MotionPressable key={name} motion="tile" haptic={selected ? undefined : 'selection'}
               accessibilityRole="tab" accessibilityState={{ selected }} onPress={() => setView(name)}
               style={[styles.tab, selected && (isDark ? styles.activeDark : styles.active)]}>
-              <Text style={[styles.tabText, muted, selected && styles.tabSelected, selected && ink]}>{name}</Text>
+              <Text style={[styles.tabText, muted, selected && styles.tabSelected, selected && ink]}>{t(name)}</Text>
             </MotionPressable>
           );
         })}
       </View>
       <Text style={[styles.hint, muted]}>{hint[view]}</Text>
       <View style={styles.grid}>
-        {Array.from('SMTWTFS', (label, index) => <Text key={index} style={[styles.weekday, muted]}>{label}</Text>)}
+        {Array.from({ length: 7 }, (_, index) => <Text key={index} style={[styles.weekday, muted]}>{new Date(2024, 0, 7 + index).toLocaleDateString(locale, { weekday: 'narrow' })}</Text>)}
         {Array.from({ length: start }, (_, index) => <View key={`blank-${index}`} style={styles.cell} />)}
         {days.map(day => {
           const selected = day.date === active;
           const future = day.date > today;
           const record = view === 'Rings' && day.records.length > 0;
           const summary = view === 'Points'
-            ? day.points == null ? 'No score' : `${day.points} ${partial ? 'partial points' : 'Stat Points'}${day.delta == null ? '' : ', change ' + signed(day.delta)}`
-            : view === 'Streaks' ? `${day.streak} consecutive days`
-            : day.parts.map(p => p.label + ' ' + duration(p.seconds)).join(', ') || 'No workouts';
+            ? day.points == null ? t("No score") : `${day.points} ${partial ? t("partial points") : t("Stat Points")}${day.delta == null ? '' : ', ' + t('change') + ' ' + signed(day.delta)}`
+            : view === 'Streaks' ? t("{n} consecutive days", { n: day.streak })
+            : day.parts.map(p => t(p.label) + ' ' + duration(p.seconds, t)).join(', ') || t("No workouts");
           return (
             <MotionPressable key={day.date} motion="tile" disabled={future} haptic={selected ? undefined : 'selection'}
               style={[styles.cell, selected && (isDark ? darkStyles.insetDark : styles.selected), future && styles.future]}
               accessibilityRole="button" accessibilityState={{ selected, disabled: future }}
-              accessibilityLabel={`${new Date(year, month, day.date).toLocaleDateString()}. ${future ? '' : summary}${record ? '. Personal best' : ''}`}
+              accessibilityLabel={`${new Date(year, month, day.date).toLocaleDateString(locale)}. ${future ? '' : summary}${record ? '. ' + t('Personal best') : ''}`}
               onPress={() => setSelection(day.date)}>
               <View style={styles.dateRow}>
                 <Text maxFontSizeMultiplier={1.35} style={[styles.number, muted, day.date === today && styles.today]}>{day.date}</Text>
@@ -179,29 +181,29 @@ export default React.memo(function MonthActivityCalendar({ current, history, led
       </View>
       <View style={[styles.detail, isDark && { borderTopColor: darkColors.border }]}>
         <View style={styles.dateNav}>
-          <MotionPressable accessibilityRole="button" accessibilityLabel="Previous day" disabled={active === 1}
+          <MotionPressable accessibilityRole="button" accessibilityLabel={t("Previous day")} disabled={active === 1}
             style={[styles.arrow, active === 1 && styles.future]} motion="icon" haptic="selection" onPress={() => setSelection(active - 1)}>
             <MaterialCommunityIcons name="chevron-left" size={23} color={isDark ? darkColors.accent : '#286044'} />
           </MotionPressable>
           <View style={styles.dayHeading} accessibilityLiveRegion="polite">
-            <Text style={[styles.label, ink]}>{new Date(year, month, active).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</Text>
+            <Text style={[styles.label, ink]}>{new Date(year, month, active).toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' })}</Text>
             <Text style={[styles.total, isDark && darkStyles.accentDark]}>
-              {chosen.seconds ? duration(chosen.seconds) + ' active' : 'No workouts logged'}
+              {chosen.seconds ? duration(chosen.seconds, t) + ' ' + t("active") : t("No workouts logged")}
             </Text>
           </View>
-          <MotionPressable accessibilityRole="button" accessibilityLabel="Next day" disabled={active >= today}
+          <MotionPressable accessibilityRole="button" accessibilityLabel={t("Next day")} disabled={active >= today}
             style={[styles.arrow, active >= today && styles.future]} motion="icon" haptic="selection" onPress={() => setSelection(active + 1)}>
             <MaterialCommunityIcons name="chevron-right" size={23} color={isDark ? darkColors.accent : '#286044'} />
           </MotionPressable>
         </View>
         {view === 'Points' && (
           <Text style={[styles.insight, ink]}>
-            {chosen.points == null ? 'No point data for this day' :
-              `${chosen.points} ${partial ? 'partial points' : 'Stat Points'}\n${chosen.earned} earned · ${chosen.expired} expired`}
+            {chosen.points == null ? t("No point data for this day") :
+              t("{points} {label}\n{earned} earned · {expired} expired", { points: chosen.points, label: partial ? t("partial points") : t("Stat Points"), earned: chosen.earned, expired: chosen.expired })}
           </Text>
         )}
         {view === 'Streaks' && chosen.streak > 0 && (
-          <Text style={[styles.insight, ink]}>{`Day ${chosen.streak} of your streak`}</Text>
+          <Text style={[styles.insight, ink]}>{t("Day {n} of your streak", { n: chosen.streak })}</Text>
         )}
         {view === 'Rings' && chosen.records.map(win => (
           <View key={win} style={styles.row}>
@@ -213,13 +215,13 @@ export default React.memo(function MonthActivityCalendar({ current, history, led
           const part = chosen.parts.find(option => option.type === item.type)!;
           return (
             <MotionPressable key={item.id} motion="card" style={[styles.row, styles.session]} onPress={() => setWorkout(item)}
-              accessibilityRole="button" accessibilityHint="Opens the saved workout">
+              accessibilityRole="button" accessibilityHint={t("Opens the saved workout")}>
               <MaterialCommunityIcons name={part.icon} size={21} color={tones[part.type][isDark ? 1 : 0]} />
               <View style={styles.sessionName}>
-                <Text style={[styles.activity, ink]}>{part.label}</Text>
-                <Text style={[styles.startTime, muted]}>{new Date(item.startedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</Text>
+                <Text style={[styles.activity, ink]}>{t(part.label)}</Text>
+                <Text style={[styles.startTime, muted]}>{new Date(item.startedAt).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })}</Text>
               </View>
-              <Text style={[styles.time, ink]}>{duration(item.durationSeconds)}</Text>
+              <Text style={[styles.time, ink]}>{duration(item.durationSeconds, t)}</Text>
               <MaterialCommunityIcons name="chevron-right" size={18} color={isDark ? darkColors.muted : '#526557'} />
             </MotionPressable>
           );

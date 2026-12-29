@@ -1,5 +1,6 @@
+import { LanguagePicker, useLanguage, type Translate } from './Language';
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Animated, Image, Linking, ScrollView, StatusBar, StyleSheet, Switch, Text, TextInput, useAnimatedValue, View } from 'react-native';
+import { Alert, Animated, Image, Linking, Platform, ScrollView, StatusBar, StyleSheet, Switch, Text, TextInput, useAnimatedValue, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
@@ -10,7 +11,13 @@ import StatPointsGauge from './StatPointsGauge';
 import { darkColors, darkStyles, useAppTheme } from './AppTheme';
 import { supabase } from './supabase';
 
-const signOut = () => supabase?.auth.signOut({ scope: 'local' });
+import { unregisterAlerts } from './friendAlerts';
+
+const signOut = async (t: Translate) => {
+  try { await unregisterAlerts(); }
+  catch { Alert.alert(t('Could not turn off phone alerts'), t('Disable notifications in phone settings if this is a shared device.')); }
+  await supabase?.auth.signOut({ scope: 'local' });
+};
 
 export type Profile = {
   id: string;
@@ -64,6 +71,7 @@ function ProfileSetup({ profile, suggestedName, onSaved }: {
   suggestedName: string;
   onSaved: (profile: Profile) => void;
 }) {
+  const { t } = useLanguage();
   const { isDark } = useAppTheme();
   const [name, setName] = useState(suggestedName);
   const [photo, setPhoto] = useState<ImagePicker.ImagePickerAsset | null>(null);
@@ -84,7 +92,7 @@ function ProfileSetup({ profile, suggestedName, onSaved }: {
         setPhoto(asset);
       }
     } catch (error) {
-      setIssue(error instanceof Error ? error.message : 'Could not open your photos.');
+      setIssue(error instanceof Error ? t(error.message) : t("Could not open your photos."));
     } finally {
       setBusy(null);
     }
@@ -101,12 +109,12 @@ function ProfileSetup({ profile, suggestedName, onSaved }: {
       const { data, error } = await supabase.from('profiles')
         .update({ name: name.trim(), avatar_url: avatar }).eq('id', profile.id).select('*').single();
       if (error || !data) {
-        setIssue('Could not save your profile. Check your connection and try again.');
+        setIssue(t("Could not save your profile. Check your connection and try again."));
         return;
       }
       onSaved(data as Profile);
     } catch (error) {
-      setIssue(error instanceof Error ? error.message : 'Could not save your profile.');
+      setIssue(error instanceof Error ? t(error.message) : t("Could not save your profile."));
     } finally {
       setBusy(null);
     }
@@ -114,12 +122,13 @@ function ProfileSetup({ profile, suggestedName, onSaved }: {
 
   return (
     <View style={[styles.authCard, isDark && styles.surfaceDark]}>
-      <Text style={[styles.cardTitle, isDark && styles.textDark]}>Set up your profile</Text>
+      <Text style={[styles.cardTitle, isDark && styles.textDark]}>{t("Set up your profile")}</Text>
       <Text style={[styles.bodyCopy, isDark && styles.secondaryDark]}>
-        Your name and photo appear on your profile. Workouts and recorded routes are saved privately to your account.
+        {t("Your name and photo appear on your profile. Workouts and recorded routes are saved privately to your account.")}
       </Text>
+      <LanguagePicker />
       <MotionPressable style={styles.setupPhoto} onPress={choose} disabled={!!busy}
-        accessibilityRole="button" accessibilityLabel={preview ? 'Change profile picture' : 'Add profile picture'}>
+        accessibilityRole="button" accessibilityLabel={preview ? t("Change profile picture") : t("Add profile picture")}>
         <View style={styles.avatarButton}>
           {preview ? <Image source={{ uri: preview }} style={styles.avatarImage} /> : (
             <View style={[styles.avatarPlaceholder, isDark && styles.insetDark]}>
@@ -130,15 +139,15 @@ function ProfileSetup({ profile, suggestedName, onSaved }: {
           <View style={styles.cameraBadge}><Ionicons name="camera" size={14} color="#FFFFFF" /></View>
         </View>
         <Text style={[styles.photoEditText, isDark && styles.accentDark]}>
-          {preview ? 'Change photo' : 'Add photo (optional)'}
+          {preview ? t("Change photo") : t("Add photo (optional)")}
         </Text>
       </MotionPressable>
       {photo && <MotionPressable style={styles.undoPhoto} disabled={!!busy} onPress={() => { setPhoto(null); setIssue(''); }}>
-        <Text style={[styles.photoEditText, isDark && styles.accentDark]}>Undo selection</Text>
+        <Text style={[styles.photoEditText, isDark && styles.accentDark]}>{t("Undo selection")}</Text>
       </MotionPressable>}
       <View style={styles.field}>
-        <Text style={[styles.fieldLabel, isDark && styles.secondaryDark]}>DISPLAY NAME</Text>
-        <TextInput accessibilityLabel="Display name" placeholder="Your name" value={name} onChangeText={setName}
+        <Text style={[styles.fieldLabel, isDark && styles.secondaryDark]}>{t("DISPLAY NAME")}</Text>
+        <TextInput accessibilityLabel={t("Display name")} placeholder={t("Your name")} value={name} onChangeText={setName}
           autoComplete="name" autoCapitalize="words" autoCorrect={false} editable={!busy} returnKeyType="done"
           placeholderTextColor={isDark ? darkColors.placeholder : '#5D7164'}
           style={[styles.input, isDark && styles.inputDark]} />
@@ -146,10 +155,10 @@ function ProfileSetup({ profile, suggestedName, onSaved }: {
       {!!issue && <Text accessibilityRole="alert" style={[styles.error, isDark && styles.errorDark]}>{issue}</Text>}
       <MotionPressable style={[styles.primaryButton, !canSave && styles.disabledButton]} disabled={!canSave}
         accessibilityRole="button" haptic="light" onPress={finish}>
-        <Text style={styles.primaryText}>{busy === 'saving' ? 'Saving...' : 'Finish setup'}</Text>
+        <Text style={styles.primaryText}>{busy === 'saving' ? t("Saving...") : t("Finish setup")}</Text>
       </MotionPressable>
-      <MotionPressable style={styles.signOut} disabled={!!busy} onPress={signOut}>
-        <Text style={[styles.signOutText, isDark && styles.errorDark]}>Sign out</Text>
+      <MotionPressable style={styles.signOut} disabled={!!busy} onPress={() => signOut(t)}>
+        <Text style={[styles.signOutText, isDark && styles.errorDark]}>{t("Sign out")}</Text>
       </MotionPressable>
     </View>
   );
@@ -161,6 +170,7 @@ export function ProfileGate({ session, children }: {
   session: Session;
   children: (account: AccountProfile) => React.ReactNode;
 }) {
+  const { t } = useLanguage();
   const { isDark } = useAppTheme();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileAttempt, setProfileAttempt] = useState(0);
@@ -192,16 +202,16 @@ export function ProfileGate({ session, children }: {
           await client.auth.signOut({ scope: 'local' });
           return;
         }
-        setProfileIssue(code === '42501' ? 'The database denied access to your profile (42501).'
-          : code === 'PGRST205' || code === '42P01' ? 'The profiles table is missing from this project.'
-          : code === '42883' ? 'The database could not run the profile code generator (42883).'
-          : 'Could not load or create your profile' + (code ? ' (' + code + ').' : '.'));
+        setProfileIssue(code === '42501' ? t("The database denied access to your profile (42501).")
+          : code === 'PGRST205' || code === '42P01' ? t("The profiles table is missing from this project.")
+          : code === '42883' ? t("The database could not run the profile code generator (42883).")
+          : t("Could not load or create your profile") + (code ? ' (' + code + ').' : '.'));
         return;
       }
       // An empty saved name means setup is unfinished, including after a restart.
       setProfile(data as Profile);
     };
-    void loadProfile().catch(() => { if (live) setProfileIssue('Check your connection and retry.'); });
+    void loadProfile().catch(() => { if (live) setProfileIssue(t("Check your connection and retry.")); });
     return () => { live = false; };
   }, [user?.id, profileAttempt]);
 
@@ -216,15 +226,15 @@ export function ProfileGate({ session, children }: {
             onSaved={setProfile} />
         ) : (
           <View style={[styles.authCard, isDark && styles.surfaceDark]}>
-            <Text style={[styles.cardTitle, isDark && styles.textDark]}>{profileIssue ? 'Signed in' : 'Loading your profile...'}</Text>
+            <Text style={[styles.cardTitle, isDark && styles.textDark]}>{profileIssue ? t("Signed in") : t("Loading your profile...")}</Text>
             {!!profileIssue && (
               <>
                 <Text accessibilityRole="alert" style={[styles.error, isDark && styles.errorDark]}>{profileIssue}</Text>
                 <MotionPressable style={styles.primaryButton} onPress={() => setProfileAttempt(attempt => attempt + 1)}>
-                  <Text style={styles.primaryText}>Retry profile</Text>
+                  <Text style={styles.primaryText}>{t("Retry profile")}</Text>
                 </MotionPressable>
-                <MotionPressable style={styles.signOut} onPress={signOut}>
-                  <Text style={[styles.signOutText, isDark && styles.errorDark]}>Sign out</Text>
+                <MotionPressable style={styles.signOut} onPress={() => signOut(t)}>
+                  <Text style={[styles.signOutText, isDark && styles.errorDark]}>{t("Sign out")}</Text>
                 </MotionPressable>
               </>
             )}
@@ -242,6 +252,7 @@ type ProfileProps = AccountProfile & {
 };
 
 export default function ProfileScreen({ score, partial, onTabPress, profile: savedProfile, onSaved }: ProfileProps) {
+  const { t } = useLanguage();
   const [profile, setProfile] = useState(savedProfile);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -264,11 +275,11 @@ export default function ProfileScreen({ score, partial, onTabPress, profile: sav
 
   const saveProfile = async () => {
     if (!supabase || !profile) return;
-    if (!profile.name.trim()) { Alert.alert('Enter a display name'); return; }
+    if (!profile.name.trim()) { Alert.alert(t("Enter a display name")); return; }
     setSaving(true); setError('');
     const { data, error: saveError } = await supabase.from('profiles').update({ name: profile.name.trim(), bio: profile.bio.trim(), instagram_url: profile.instagram_url.trim(), x_url: profile.x_url.trim(), interests: profile.interests }).eq('id', profile.id).select('*').single();
     setSaving(false);
-    if (saveError) setError(saveError.message); else { setProfile(data as Profile); onSaved(data as Profile); setEditing(false); }
+    if (saveError) setError(t('Could not update your profile. Try again.')); else { setProfile(data as Profile); onSaved(data as Profile); setEditing(false); }
   };
 
   const choosePhoto = async () => {
@@ -282,12 +293,12 @@ export default function ProfileScreen({ score, partial, onTabPress, profile: sav
       if (updateError) throw updateError;
       onSaved(data as Profile);
       setProfile(current => ({ ...current, avatar_url: avatarUrl }));
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not upload that photo.'); }
+    } catch (reason) { setError(reason instanceof Error ? t(reason.message) : t("Could not upload that photo.")); }
     finally { setBusy(false); }
   };
 
   const patchProfile = (patch: Partial<Profile>) => setProfile((current) => current ? { ...current, ...patch } : current);
-  const openSocial = (url: string) => { if (url.trim()) Linking.openURL(url.startsWith('http') ? url : `https://${url}`).catch(() => setError('That link could not be opened.')); };
+  const openSocial = (url: string) => { if (url.trim()) Linking.openURL(url.startsWith('http') ? url : `https://${url}`).catch(() => setError(t("That link could not be opened."))); };
 
   return (
     <SafeAreaView style={[styles.safe, isDark && styles.safeDark]} edges={['top', 'left', 'right']}>
@@ -296,42 +307,44 @@ export default function ProfileScreen({ score, partial, onTabPress, profile: sav
         <View style={styles.header}>
           <View>
             <Text style={[styles.eyebrow, isDark && styles.secondaryDark]}>MOVE TOGETHER</Text>
-            <Text style={[styles.title, isDark && styles.textDark]}>Profile</Text>
+            <Text style={[styles.title, isDark && styles.textDark]}>{t("Profile")}</Text>
           </View>
           <MotionPressable motion="icon" haptic="selection" style={[styles.settingsButton, isDark && styles.insetDark]}
             onPress={() => setShowSettings(open => !open)} accessibilityRole="button"
-            accessibilityLabel="Profile settings" accessibilityState={{ expanded: showSettings }}>
+            accessibilityLabel={t("Profile settings")} accessibilityState={{ expanded: showSettings }}>
             <Animated.View style={{ transform: [{ rotate: gear.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '30deg'] }) }] }}>
               <Ionicons name={showSettings ? 'settings' : 'settings-outline'} size={21} color={isDark ? darkColors.accent : '#315D46'} />
             </Animated.View>
           </MotionPressable>
         </View>
 
-        {showSettings && <View style={[styles.settingsCard, isDark && styles.surfaceDark]}><Text style={[styles.cardTitle, isDark && styles.textDark]}>App settings</Text><View style={styles.settingRow}><View style={styles.settingCopy}><Text style={[styles.settingTitle, isDark && styles.textDark]}>Dark appearance</Text><Text style={[styles.settingHint, isDark && styles.secondaryDark]}>Use dark colors throughout the app</Text></View><Switch value={isDark} onValueChange={setIsDark} trackColor={{ false: '#CDD8CE', true: '#6FA87C' }}/></View><Text style={[styles.settingsFootnote, isDark && styles.secondaryDark]}>Workout and health permissions are managed in iPhone Settings.</Text></View>}
+        {showSettings && <View style={[styles.settingsCard, isDark && styles.surfaceDark]}><Text style={[styles.cardTitle, isDark && styles.textDark]}>{t("App settings")}</Text>
+            <LanguagePicker />
+            <View style={styles.settingRow}><View style={styles.settingCopy}><Text style={[styles.settingTitle, isDark && styles.textDark]}>{t("Dark appearance")}</Text><Text style={[styles.settingHint, isDark && styles.secondaryDark]}>{t("Use dark colors throughout the app")}</Text></View><Switch value={isDark} onValueChange={setIsDark} trackColor={{ false: '#CDD8CE', true: '#6FA87C' }}/></View><Text style={[styles.settingsFootnote, isDark && styles.secondaryDark]}>{Platform.OS === "android" ? t("Manage app permissions in Android Settings.") : t("Workout and health permissions are managed in iPhone Settings.")}</Text></View>}
 
             <View style={[styles.profileCard, isDark && styles.surfaceDark]}>
-              <MotionPressable style={styles.avatarButton} onPress={choosePhoto} disabled={busy} accessibilityRole="button" accessibilityLabel="Change profile picture">
+              <MotionPressable style={styles.avatarButton} onPress={choosePhoto} disabled={busy} accessibilityRole="button" accessibilityLabel={t("Change profile picture")}>
                 {profile.avatar_url ? <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage}/> : <View style={[styles.avatarPlaceholder, isDark && styles.insetDark]}><Text style={[styles.avatarInitial, isDark && styles.accentDark]}>{profile.name.trim().charAt(0).toUpperCase() || 'M'}</Text></View>}
                 <View style={styles.cameraBadge}><Ionicons name="camera" size={13} color="#FFFFFF"/></View>
               </MotionPressable>
-              <Text style={[styles.profileName, isDark && styles.textDark]}>{profile.name || 'Your name'}</Text>
-              <Text style={[styles.codeLabel, isDark && styles.secondaryDark]}>YOUR UNIQUE CODE</Text>
-              <Text selectable style={[styles.codeValue, isDark && styles.accentDark]}>{profile.public_code || 'Creating your code…'}</Text>
-              <Text style={[styles.shareHint, isDark && styles.secondaryDark]}>Friends can search this code to find your public profile.</Text>
+              <Text style={[styles.profileName, isDark && styles.textDark]}>{profile.name || t("Your name")}</Text>
+              <Text style={[styles.codeLabel, isDark && styles.secondaryDark]}>{t("YOUR UNIQUE CODE")}</Text>
+              <Text selectable style={[styles.codeValue, isDark && styles.accentDark]}>{profile.public_code || t("Creating your code…")}</Text>
+              <Text style={[styles.shareHint, isDark && styles.secondaryDark]}>{t("Friends can search this code to find your public profile.")}</Text>
               <StatPointsGauge value={score} light={isDark}/>
               <Text style={[styles.shareHint, isDark && styles.secondaryDark]}>
-                {partial && score != null ? 'Last 7 days · Private workout subtotal' : 'Last 7 days'}
+                {partial && score != null ? t("Last 7 days · Private workout subtotal") : t("Last 7 days")}
               </Text>
               <View style={[styles.publicDivider, isDark && styles.dividerDark]}/>
-              <Text style={[styles.bio, isDark && styles.secondaryDark]}>{profile.bio || 'Add a short bio to introduce yourself.'}</Text>
-              {!!profile.interests.length && <View style={styles.chips}>{profile.interests.map((interest) => <View key={interest} style={[styles.chip, isDark && styles.insetDark]}><Text style={[styles.chipText, isDark && styles.secondaryDark]}>{interest}</Text></View>)}</View>}
+              <Text style={[styles.bio, isDark && styles.secondaryDark]}>{profile.bio || t("Add a short bio to introduce yourself.")}</Text>
+              {!!profile.interests.length && <View style={styles.chips}>{profile.interests.map((interest) => <View key={interest} style={[styles.chip, isDark && styles.insetDark]}><Text style={[styles.chipText, isDark && styles.secondaryDark]}>{t(interest)}</Text></View>)}</View>}
               <View style={styles.socialRow}>{profile.instagram_url ? <MotionPressable style={[styles.socialButton, isDark && styles.insetDark]} onPress={() => openSocial(profile.instagram_url)}><Ionicons name="logo-instagram" size={17} color={isDark ? darkColors.accent : '#315D46'}/><Text style={[styles.socialText, isDark && styles.accentDark]}>Instagram</Text></MotionPressable> : null}{profile.x_url ? <MotionPressable style={[styles.socialButton, isDark && styles.insetDark]} onPress={() => openSocial(profile.x_url)}><Ionicons name="logo-twitter" size={17} color={isDark ? darkColors.accent : '#315D46'}/><Text style={[styles.socialText, isDark && styles.accentDark]}>X</Text></MotionPressable> : null}</View>
-              <MotionPressable style={styles.primaryButton} onPress={() => setEditing(true)}><Ionicons name="create-outline" size={18} color="#FFFFFF"/><Text style={styles.primaryText}>Customize profile</Text></MotionPressable>
+              <MotionPressable style={styles.primaryButton} onPress={() => setEditing(true)}><Ionicons name="create-outline" size={18} color="#FFFFFF"/><Text style={styles.primaryText}>{t("Customize profile")}</Text></MotionPressable>
             </View>
-            <MotionPressable style={styles.signOut} onPress={() => Alert.alert('Sign out?', 'Your cloud profile will remain saved.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: signOut }])}><Text style={[styles.signOutText, isDark && styles.errorDark]}>Sign out</Text></MotionPressable>
+            <MotionPressable style={styles.signOut} onPress={() => Alert.alert(t("Sign out?"), t("Your cloud profile will remain saved."), [{ text: t("Cancel"), style: 'cancel' }, { text: t("Sign out"), style: 'destructive', onPress: () => signOut(t) }])}><Text style={[styles.signOutText, isDark && styles.errorDark]}>{t("Sign out")}</Text></MotionPressable>
 
         {!!error && <Text style={[styles.error, isDark && styles.errorDark]}>{error}</Text>}
-        {editing && profile && <View style={styles.modalBackdrop}><View style={[styles.editCard, isDark && styles.surfaceDark]}><ScrollView keyboardShouldPersistTaps="handled"><View style={styles.editHeading}><Text style={[styles.cardTitle, isDark && styles.textDark]}>Customize profile</Text><MotionPressable motion="icon" hitSlop={10} accessibilityRole="button" onPress={() => { setProfile(savedProfile); setEditing(false); }} accessibilityLabel="Close editor"><Ionicons name="close" size={24} color={isDark ? '#B7C6BA' : '#53695B'}/></MotionPressable></View><MotionPressable style={styles.photoEdit} onPress={choosePhoto}><Ionicons name="camera-outline" size={18} color={isDark ? darkColors.accent : '#315D46'}/><Text style={[styles.photoEditText, isDark && styles.accentDark]}>Change profile picture</Text></MotionPressable><Field label="NAME" value={profile.name} onChangeText={(name) => patchProfile({ name })} placeholder="Your name"/><Field label="BIO" value={profile.bio} onChangeText={(bio) => patchProfile({ bio })} placeholder="A few words about you" multiline/><Field label="INSTAGRAM LINK" value={profile.instagram_url} onChangeText={(instagram_url) => patchProfile({ instagram_url })} placeholder="instagram.com/yourname"/><Field label="X LINK" value={profile.x_url} onChangeText={(x_url) => patchProfile({ x_url })} placeholder="x.com/yourname"/><Text style={[styles.fieldLabel, isDark && styles.secondaryDark]}>INTERESTS</Text><View style={styles.chips}>{interestOptions.map((interest) => { const selected = profile.interests.includes(interest); return <MotionPressable key={interest} motion="tile" haptic="selection" accessibilityRole="button" accessibilityState={{ selected }} style={[styles.chip, isDark && styles.insetDark, selected && styles.chipSelected]} onPress={() => patchProfile({ interests: selected ? profile.interests.filter((item) => item !== interest) : [...profile.interests, interest] })}><Text style={[styles.chipText, isDark && styles.secondaryDark, selected && styles.chipTextSelected]}>{interest}</Text></MotionPressable>; })}</View><MotionPressable style={styles.primaryButton} disabled={saving} onPress={saveProfile}><Text style={styles.primaryText}>{saving ? 'Saving to cloud…' : 'Save profile'}</Text></MotionPressable></ScrollView></View></View>}
+        {editing && profile && <View style={styles.modalBackdrop}><View style={[styles.editCard, isDark && styles.surfaceDark]}><ScrollView keyboardShouldPersistTaps="handled"><View style={styles.editHeading}><Text style={[styles.cardTitle, isDark && styles.textDark]}>{t("Customize profile")}</Text><MotionPressable motion="icon" hitSlop={10} accessibilityRole="button" onPress={() => { setProfile(savedProfile); setEditing(false); }} accessibilityLabel={t("Close editor")}><Ionicons name="close" size={24} color={isDark ? '#B7C6BA' : '#53695B'}/></MotionPressable></View><MotionPressable style={styles.photoEdit} onPress={choosePhoto}><Ionicons name="camera-outline" size={18} color={isDark ? darkColors.accent : '#315D46'}/><Text style={[styles.photoEditText, isDark && styles.accentDark]}>{t("Change profile picture")}</Text></MotionPressable><Field label={t("NAME")} value={profile.name} onChangeText={(name) => patchProfile({ name })} placeholder={t("Your name")}/><Field label={t("BIO")} value={profile.bio} onChangeText={(bio) => patchProfile({ bio })} placeholder={t("A few words about you")} multiline/><Field label={t("INSTAGRAM LINK")} value={profile.instagram_url} onChangeText={(instagram_url) => patchProfile({ instagram_url })} placeholder="instagram.com/yourname"/><Field label={t("X LINK")} value={profile.x_url} onChangeText={(x_url) => patchProfile({ x_url })} placeholder="x.com/yourname"/><Text style={[styles.fieldLabel, isDark && styles.secondaryDark]}>{t("INTERESTS")}</Text><View style={styles.chips}>{interestOptions.map((interest) => { const selected = profile.interests.includes(interest); return <MotionPressable key={interest} motion="tile" haptic="selection" accessibilityRole="button" accessibilityState={{ selected }} style={[styles.chip, isDark && styles.insetDark, selected && styles.chipSelected]} onPress={() => patchProfile({ interests: selected ? profile.interests.filter((item) => item !== interest) : [...profile.interests, interest] })}><Text style={[styles.chipText, isDark && styles.secondaryDark, selected && styles.chipTextSelected]}>{t(interest)}</Text></MotionPressable>; })}</View><MotionPressable style={styles.primaryButton} disabled={saving} onPress={saveProfile}><Text style={styles.primaryText}>{saving ? t("Saving to cloud…") : t("Save profile")}</Text></MotionPressable></ScrollView></View></View>}
       </ScrollView>
       <BottomTabBar activeTab="Profile" onTabPress={onTabPress}/>
     </SafeAreaView>

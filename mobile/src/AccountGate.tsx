@@ -1,3 +1,4 @@
+import { LanguageProvider, LanguagePicker, useLanguage } from './Language';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, KeyboardAvoidingView, Linking, Platform, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -71,13 +72,14 @@ export function AccountGate({ children }: { children: (session: Session) => Reac
     };
   }, []);
   if (session === undefined) return <View style={s.loading}><ActivityIndicator color={mint} /></View>;
-  if (session) return <React.Fragment key={session.user.id}>{children(session)}</React.Fragment>;
-  return <Welcome incoming={incoming} clear={() => setIncoming(null)} googleOpen={googleOpen} />;
+  if (session) return <LanguageProvider key={session.user.id} user={session.user}>{children(session)}</LanguageProvider>;
+  return <LanguageProvider key="welcome"><Welcome incoming={incoming} clear={() => setIncoming(null)} googleOpen={googleOpen} /></LanguageProvider>;
 }
 
 function Welcome({ incoming, clear, googleOpen }: {
   incoming: string | null; clear: () => void; googleOpen: React.MutableRefObject<boolean>;
 }) {
+  const { t, language } = useLanguage();
   const [screen, setScreen] = useState<Screen>('welcome');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -108,10 +110,10 @@ function Welcome({ incoming, clear, googleOpen }: {
     setBusy(true);
     setNote('');
     try {
-      const error = await finishSignIn(url);
+      const error = await finishSignIn(url, t);
       if (error) {
         navigate('login');
-        setIssue(error + ' If you confirmed your email, log in with your password.');
+        setIssue(t(error) + ' ' + t("If you confirmed your email, log in with your password."));
       }
     } finally {
       exchanging.current = false;
@@ -127,32 +129,32 @@ function Welcome({ incoming, clear, googleOpen }: {
   const submit = async () => {
     if (!supabase || busy) return;
     setIssue(''); setNote('');
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) return setIssue('Enter a valid email address.');
-    if (!confirm && !password) return setIssue('Enter your password.');
-    if (signup && password.length < 8) return setIssue('Use at least 8 characters for your password.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) return setIssue(t("Enter a valid email address."));
+    if (!confirm && !password) return setIssue(t("Enter your password."));
+    if (signup && password.length < 8) return setIssue(t("Use at least 8 characters for your password."));
     setBusy(true);
     try {
       if (confirm) {
         if (wait > 0) return;
         const { error } = await supabase.auth.resend({ type: 'signup', email: address, options: { emailRedirectTo: redirectUri } });
-        if (error) { setIssue(signInError(error)); return; }
-        setWait(60); setNote('Email requested. Use only the newest message.');
+        if (error) { setIssue(t(signInError(error, t))); return; }
+        setWait(60); setNote(t("Email requested. Use only the newest message."));
         return;
       }
       const { data, error } = signup
-        ? await supabase.auth.signUp({ email: address, password, options: { emailRedirectTo: redirectUri } })
+        ? await supabase.auth.signUp({ email: address, password, options: { emailRedirectTo: redirectUri, data: { app_language: language } } })
         : await supabase.auth.signInWithPassword({ email: address, password });
       if (error) {
         if (error.code === 'email_not_confirmed') { navigate('confirm'); return; }
-        if (error.code === 'invalid_credentials') setIssue('Email or password is incorrect. If you signed up with Google, continue with Google.');
-        else if (error.code === 'weak_password') setIssue('Choose a stronger password with letters, numbers and symbols.');
-        else if (error.code === 'user_already_exists') { navigate('login'); setNote('Already registered? Log in with your password.'); }
-        else setIssue(signInError(error));
+        if (error.code === 'invalid_credentials') setIssue(t("Email or password is incorrect. If you signed up with Google, continue with Google."));
+        else if (error.code === 'weak_password') setIssue(t("Choose a stronger password with letters, numbers and symbols."));
+        else if (error.code === 'user_already_exists') { navigate('login'); setNote(t("Already registered? Log in with your password.")); }
+        else setIssue(t(signInError(error, t)));
         return;
       }
       if (signup && !data.session) { navigate('confirm'); setWait(60); }
     } catch {
-      setIssue('Could not connect. Please try again.');
+      setIssue(t("Could not connect. Please try again."));
     } finally { setBusy(false); }
   };
 
@@ -163,24 +165,24 @@ function Welcome({ incoming, clear, googleOpen }: {
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google', options: { redirectTo: redirectUri, skipBrowserRedirect: true, queryParams: { prompt: 'select_account' } },
       });
-      if (error || !data.url) { setIssue(error ? signInError(error) : 'Google sign-in is unavailable.'); return; }
+      if (error || !data.url) { setIssue(error ? t(signInError(error, t)) : t("Google sign-in is unavailable.")); return; }
       if (Constants.appOwnership === 'expo') {
         // Google returns to Supabase. Safari can then hand the Expo URL to the project.
         await Linking.openURL(data.url);
-        setNote('Return to Expo Go after Google sign-in. If the browser cannot return, use email or an installed build.');
+        setNote(t("Return to Expo Go after Google sign-in. If the browser cannot return, use email or an installed build."));
       } else {
         googleOpen.current = true;
         const result = await WebBrowser.openAuthSessionAsync(data.url, redirectUri);
         if (result.type === 'success' && isAuthCallback(result.url, redirectUri)) await finish(result.url);
-        else if (result.type === 'success') setIssue('Google did not return a sign-in code.');
+        else if (result.type === 'success') setIssue(t("Google did not return a sign-in code."));
       }
-    } catch { setIssue('Could not open Google sign-in. Try again or use email.'); }
+    } catch { setIssue(t("Could not open Google sign-in. Try again or use email.")); }
     finally { googleOpen.current = false; setBusy(false); }
   };
 
   const googleButton = (
     <MotionPressable accessibilityRole="button" style={s.google} disabled={disabled} onPress={google}>
-      <Ionicons name="logo-google" size={20} color="#31574D" /><Text style={s.googleText}>Continue with Google</Text>
+      <Ionicons name="logo-google" size={20} color="#31574D" /><Text style={s.googleText}>{t("Continue with Google")}</Text>
     </MotionPressable>
   );
   return (
@@ -189,56 +191,57 @@ function Welcome({ incoming, clear, googleOpen }: {
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.page}>
           <View style={s.header}>
-            {!welcome && <MotionPressable accessibilityLabel="Back to welcome" accessibilityRole="button" disabled={busy}
+            {!welcome && <MotionPressable accessibilityLabel={t("Back to welcome")} accessibilityRole="button" disabled={busy}
               style={s.icon} onPress={() => navigate('welcome')}><Ionicons name="arrow-back" color="white" size={24}/></MotionPressable>}
             <Ionicons name="pulse" color={mint} size={29}/><Text style={s.brand}>MOVE TOGETHER</Text>
           </View>
+          {welcome && <LanguagePicker welcome />}
           <View style={s.center}>
             {welcome ? (
               <>
                 <Track />
-                <Text style={s.headline}>Move at{ '\n' }your pace.</Text>
-                <Text style={s.copy}>Track your workouts and see how your seven-day Stat Points stack up.</Text>
+                <Text style={[s.headline, language !== "en" && { fontSize: 38, lineHeight: 54, letterSpacing: 0 }]}>{language === "en" ? "Move at\nyour pace." : t("Move at your pace.")}</Text>
+                <Text style={s.copy}>{t("Track your workouts and see how your seven-day Stat Points stack up.")}</Text>
               </>
             ) : confirm ? (
               <>
                 <Ionicons name="mail-open-outline" size={52} color={mint}/>
-                <Text style={s.title}>Check your inbox</Text>
-                <Text style={s.copy}>Open the newest confirmation link sent to {address} once on this phone. If you already confirmed, log in with your password.</Text>
+                <Text style={s.title}>{t("Check your inbox")}</Text>
+                <Text style={s.copy}>{t("Open the newest confirmation link sent to {address} once on this phone. If you already confirmed, log in with your password.", { address })}</Text>
               </>
             ) : (
               <>
-                <Text style={s.title}>{signup ? 'Create your account' : 'Welcome back'}</Text>
-                <Text style={s.copy}>{signup ? 'Confirm your email, then add your name and photo.' : 'Log in to see your workouts and Stat Points.'}</Text>
-                <Text style={s.label}>Email</Text>
-                <TextInput style={s.field} accessibilityLabel="Email" value={email} onChangeText={setEmail} editable={!disabled}
+                <Text style={s.title}>{signup ? t("Create your account") : t("Welcome back")}</Text>
+                <Text style={s.copy}>{signup ? t("Confirm your email, then add your name and photo.") : t("Log in to see your workouts and Stat Points.")}</Text>
+                <Text style={s.label}>{t("Email")}</Text>
+                <TextInput style={s.field} accessibilityLabel={t("Email")} value={email} onChangeText={setEmail} editable={!disabled}
                   keyboardType="email-address" autoComplete="email" autoCapitalize="none" autoCorrect={false} placeholder="you@example.com" placeholderTextColor="#96AFA4"/>
-                <Text style={s.label}>Password</Text>
+                <Text style={s.label}>{t("Password")}</Text>
                 <View style={s.password}>
-                  <TextInput key={screen} style={s.passwordInput} accessibilityLabel="Password" value={password} onChangeText={setPassword}
+                  <TextInput key={screen} style={s.passwordInput} accessibilityLabel={t("Password")} value={password} onChangeText={setPassword}
                     secureTextEntry={!visible} editable={!disabled} autoCapitalize="none" autoCorrect={false} autoComplete={signup ? 'new-password' : 'current-password'}
-                    returnKeyType="done" onSubmitEditing={submit} placeholder={signup ? 'At least 8 characters' : 'Your password'} placeholderTextColor="#96AFA4"/>
-                  <MotionPressable accessibilityRole="button" accessibilityLabel={visible ? 'Hide password' : 'Show password'}
+                    returnKeyType="done" onSubmitEditing={submit} placeholder={signup ? t("At least 8 characters") : t("Your password")} placeholderTextColor="#96AFA4"/>
+                  <MotionPressable accessibilityRole="button" accessibilityLabel={visible ? t("Hide password") : t("Show password")}
                     style={s.icon} onPress={() => setVisible(v => !v)}><Ionicons name={visible ? 'eye-off-outline' : 'eye-outline'} color="#DFEEE5" size={21}/></MotionPressable>
                 </View>
               </>
             )}
           </View>
           {!!note && <Text style={s.note}>{note}</Text>}
-          {(!supabase || !!issue) && <Text accessibilityRole="alert" style={s.issue}>{!supabase ? 'Configure Supabase to enable sign-in.' : issue}</Text>}
+          {(!supabase || !!issue) && <Text accessibilityRole="alert" style={s.issue}>{!supabase ? t("Configure Supabase to enable sign-in.") : issue}</Text>}
           <MotionPressable style={[s.primary, disabled && s.disabled]} disabled={disabled} accessibilityRole="button" haptic="light"
             onPress={welcome ? () => navigate('signup') : confirm ? () => navigate('login') : submit}>
-            {busy ? <ActivityIndicator color="#102F28"/> : <Text style={s.action}>{welcome ? 'Sign up with email' : signup ? 'Create account' : confirm ? 'Continue to login' : 'Log in'}</Text>}
+            {busy ? <ActivityIndicator color="#102F28"/> : <Text style={s.action}>{welcome ? t("Sign up with email") : signup ? t("Create account") : confirm ? t("Continue to login") : t("Log in")}</Text>}
           </MotionPressable>
           {confirm ? (
             <MotionPressable style={s.link} disabled={disabled || wait > 0} accessibilityRole="button" onPress={submit}>
-              <Text style={s.linkText}>{wait > 0 ? `Resend email in ${wait}s` : 'Resend confirmation email'}</Text>
+              <Text style={s.linkText}>{wait > 0 ? t("Resend email in {n}s", { n: wait }) : t("Resend confirmation email")}</Text>
             </MotionPressable>
           ) : (
             <>
               {googleButton}
               <MotionPressable accessibilityRole="button" style={s.link} disabled={busy} onPress={() => navigate(screen === 'login' ? 'signup' : 'login')}>
-                <Text style={s.caption}>{screen === 'login' ? 'New here? ' : 'Already have an account? '}<Text style={s.linkText}>{screen === 'login' ? 'Sign up' : 'Log in'}</Text></Text>
+                <Text style={s.caption}>{screen === 'login' ? t("New here?") + ' ' : t("Already have an account?") + ' '}<Text style={s.linkText}>{screen === 'login' ? t("Sign up") : t("Log in")}</Text></Text>
               </MotionPressable>
             </>
           )}

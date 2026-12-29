@@ -14,7 +14,7 @@ function summarize(records: ActivityRecord[]) {
   return { seconds, parts, sessions: records };
 }
 
-export function calendarData(current: Date, history: ActivityRecord[], ledger: Earnings) {
+export function calendarData(current: Date, history: ActivityRecord[], ledger: Earnings, t: (text: string) => string = text => text) {
   const year = current.getFullYear();
   const month = current.getMonth();
   const first = dayNumber(new Date(year, month, 1));
@@ -38,8 +38,8 @@ export function calendarData(current: Date, history: ActivityRecord[], ledger: E
       const before = best.get(item.type) ?? { duration: 0, distance: 0 };
       const name = ACTIVITY_OPTIONS.find(option => option.type === item.type)?.label ?? item.type;
       const distance = item.distanceKm ?? 0;
-      if (item.durationSeconds > before.duration) wins.add(`${name} · longest session`);
-      if (distance > before.distance) wins.add(`${name} · farthest distance`);
+      if (item.durationSeconds > before.duration) wins.add(`${t(name)} · ${t("longest session")}`);
+      if (distance > before.distance) wins.add(`${t(name)} · ${t("farthest distance")}`);
       best.set(item.type, { duration: Math.max(before.duration, item.durationSeconds), distance: Math.max(before.distance, distance) });
     }
     if (wins.size && key >= first) records.set(key, [...wins]);

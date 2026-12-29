@@ -2,11 +2,22 @@
   "expo": {
     "name": "Move Together",
     "slug": "move-together",
+    "icon": "./assets/icon.png",
     "scheme": "movetogether",
-    "version": "1.0.0",
+    "version": "1.0.3",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26,
+            "enableMinifyInReleaseBuilds": false,
+            "enableShrinkResourcesInReleaseBuilds": false
+          }
+        }
+      ],
       [
         "expo-sensors",
         {
@@ -25,11 +36,44 @@
           "locationWhenInUsePermission": "Move Together uses location during outdoor workouts to measure distance and speed. Saved routes stay on this device and sync privately to your account."
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Record a question to turn it into editable text with Sarvam Dictate.",
+          "enableBackgroundPlayback": false
+        }
+      ],
+      "expo-notifications",
+      "react-native-health-connect"
     ],
+    "android": {
+      "package": "com.thisisohith.movetogether",
+      "versionCode": 4,
+      "permissions": [
+        "android.permission.ACTIVITY_RECOGNITION",
+        "android.permission.health.READ_STEPS",
+        "android.permission.health.READ_DISTANCE",
+        "android.permission.health.READ_ACTIVE_CALORIES_BURNED",
+        "android.permission.health.READ_SLEEP",
+        "android.permission.health.READ_HEIGHT",
+        "android.permission.health.READ_WEIGHT"
+      ],
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW", "android.permission.READ_MEDIA_VIDEO"],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/foreground.png",
+        "backgroundColor": "#102F28"
+      }
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.codex.movetogether"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "d05a83d5-8598-4eec-b56d-8be5db65e7ba"
+      }
+    },
+    "owner": "thisisohith"
   }
 }

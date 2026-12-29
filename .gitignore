@@ -1,7 +1,17 @@
 .env
+supabase/.temp/
+supabase/.env
+supabase/functions/.env
+supabase/functions/*/.env
 mobile/.env
 .packages/
 mobile/node_modules/
 mobile/.expo/
+mobile/credentials.json
+*.jks
+*.keystore
+*.apk
+*.aab
+/dist/
 mobile/.npm-cache/
 

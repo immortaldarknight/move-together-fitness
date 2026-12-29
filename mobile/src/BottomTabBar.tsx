@@ -1,5 +1,7 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useLanguage } from './Language';
+import { StyleSheet, Text, View } from 'react-native';
+import { useFriends } from './FriendsProvider';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,7 +22,10 @@ type BottomTabBarProps = {
 };
 
 export default function BottomTabBar({ activeTab, onTabPress }: BottomTabBarProps) {
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
+  const { links } = useFriends();
+  const count = links.filter(item => item.incoming && item.status === 'pending').length;
   const bottomPadding = Math.max(insets.bottom, 10);
 
   return (
@@ -31,11 +36,11 @@ export default function BottomTabBar({ activeTab, onTabPress }: BottomTabBarProp
           <MotionPressable
             key={tab.key}
             motion="icon"
-            haptic={!selected && tab.key !== 'Friends' ? 'selection' : undefined}
+            haptic={!selected ? 'selection' : undefined}
             style={styles.item}
             onPress={() => onTabPress(tab.key)}
             accessibilityRole="tab"
-            accessibilityLabel={tab.key}
+            accessibilityLabel={tab.key === 'Friends' && count ? t("Friends, {count} pending requests", { count }) : t(tab.key)}
             accessibilityState={{ selected }}
             hitSlop={4}
           >
@@ -44,6 +49,9 @@ export default function BottomTabBar({ activeTab, onTabPress }: BottomTabBarProp
               size={26}
               color={selected ? '#B9E3C4' : '#D1DCD4'}
             />
+            {tab.key === 'Friends' && count > 0 && <View style={styles.badge}>
+              <Text maxFontSizeMultiplier={1.2} style={styles.count}>{count > 99 ? '99+' : count}</Text>
+            </View>}
           </MotionPressable>
         );
       })}
@@ -53,6 +61,8 @@ export default function BottomTabBar({ activeTab, onTabPress }: BottomTabBarProp
 }
 
 const styles = StyleSheet.create({
+  badge: { position: 'absolute', left: '55%', top: 6, backgroundColor: '#BA3142', borderRadius: 12, minWidth: 19, minHeight: 19, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
+  count: { color: 'white', fontWeight: '700', fontSize: 11 },
   bar: {
     position: 'absolute',
     left: 0,

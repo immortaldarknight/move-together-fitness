@@ -1,10 +1,11 @@
+import type { Translate } from './Language';
 import { makeRedirectUri } from 'expo-auth-session';
 import { supabase } from './supabase';
 
 export const redirectUri = makeRedirectUri({ scheme: 'movetogether', path: 'auth/callback' });
 
 // Display error codes only. A pasted URL, email or credential must never end up in an error.
-export function signInError(error: { code?: string; status?: number; name?: string }) {
+export function signInError(error: { code?: string; status?: number; name?: string }, t?: Translate) {
   const code = error.code;
   if (code === 'otp_expired') return 'This confirmation link is invalid or already used.';
   if (error.status === 429 || code === 'over_email_send_rate_limit' || code === 'over_request_rate_limit') {
@@ -17,7 +18,7 @@ export function signInError(error: { code?: string; status?: number; name?: stri
     return 'The link no longer matches this sign-in.';
   }
   if (error.status && error.status >= 500) {
-    return `The sign-in service returned HTTP ${error.status}. Try again in a few minutes.`;
+    return t ? t("The sign-in service returned HTTP {code}. Try again in a few minutes.", { code: error.status }) : `The sign-in service returned HTTP ${error.status}. Try again in a few minutes.`;
   }
   if (error.name === 'AuthRetryableFetchError' || error.status === 0) {
     return 'Could not reach the sign-in service. Check your connection and try again.';
@@ -26,6 +27,7 @@ export function signInError(error: { code?: string; status?: number; name?: stri
     return 'Email sign-up is disabled for this Supabase project.';
   }
   const reason = code && /^[a-z_]{2,60}$/.test(code) ? code : error.status;
+  if (reason && t) return t("Supabase could not complete sign-in ({code}).", { code: reason });
   return reason ? `Supabase could not complete sign-in (${reason}).` : 'Could not complete sign-in. Check your connection and try again.';
 }
 
@@ -45,21 +47,21 @@ export function isAuthCallback(url: string, redirectUri: string) {
 }
 
 // Only exchange a code sent to this app's exact callback. Never log the URL.
-export async function finishSignIn(url: string): Promise<string | null> {
+export async function finishSignIn(url: string, t?: Translate): Promise<string | null> {
   if (!supabase || !isAuthCallback(url, redirectUri)) return 'Invalid sign-in return address.';
   const link = new URL(url);
   const params = link.searchParams;
   const fragment = new URLSearchParams(link.hash.slice(1));
   const error = params.get('error_code') || fragment.get('error_code');
   if (error || params.has('error') || fragment.has('error')) {
-    return error ? signInError({ code: error }) : 'Sign-in was cancelled or declined.';
+    return error ? signInError({ code: error }, t) : 'Sign-in was cancelled or declined.';
   }
   const code = params.get('code');
   if (!code) return 'No sign-in code was returned.';
   const flowId = params.get('sb_flow_id');
   try {
     const result = await supabase.auth.exchangeCodeForSession(code, flowId ? { flowId } : undefined);
-    if (result.error) return signInError(result.error);
+    if (result.error) return signInError(result.error, t);
     return result.data.session ? null : 'Sign-in did not finish.';
   } catch {
     return 'Could not finish signing in.';

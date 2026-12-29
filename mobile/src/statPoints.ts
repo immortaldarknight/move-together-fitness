@@ -82,3 +82,20 @@ export function workoutEarnings(history: ActivityRecord[]) {
   }
   return ledger;
 }
+
+// Recompute the open week when a tracker syncs late. Missing metrics earn
+// nothing, and a day without activity records cannot replace a saved score.
+export function androidEarnings(days: HealthKitDay[], saved: Earnings) {
+  const ledger = { ...saved };
+  if (!days.length) return ledger;
+  const first = dayNumber(days[days.length - 1].date) - 6;
+  for (const { date, steps, activeCalories, distanceKm } of days) {
+    const key = dayNumber(date);
+    if (key < first && ledger[key] != null) continue;
+    if (steps == null && activeCalories == null && distanceKm == null) continue;
+    ledger[key] = earnedPoints(ledger, key, {
+      steps: steps ?? 0, activeCalories: activeCalories ?? 0, distanceKm: distanceKm ?? 0, weightModifier: 0,
+    });
+  }
+  return ledger;
+}

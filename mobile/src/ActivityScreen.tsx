@@ -1,3 +1,4 @@
+import { useLanguage } from './Language';
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, BackHandler, Modal, ScrollView, SectionList, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -7,6 +8,7 @@ import * as Location from 'expo-location';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { MotionPressable } from './MotionPressable';
 import BottomTabBar, { type BottomTab } from './BottomTabBar';
+import WorkoutRecap from './WorkoutRecap';
 import { ACTIVITY_OPTIONS } from './activityHistory';
 import type { ActivityRecord, ActivityType, RoutePoint } from './activityHistory';
 import WorkoutMotion from './WorkoutMotion';
@@ -53,6 +55,7 @@ function distanceBetween(a: RoutePoint, b: RoutePoint) {
 }
 
 export default function ActivityScreen({ history, today, onSave, activeTab, onTabPress }: ActivityScreenProps) {
+  const { t, locale } = useLanguage();
   const { isDark } = useAppTheme();
   const [selected, setSelected] = useState<(typeof ACTIVITY_OPTIONS)[number] | null>(null);
   const [seconds, setSeconds] = useState(0);
@@ -87,16 +90,17 @@ export default function ActivityScreen({ history, today, onSave, activeTab, onTa
   useEffect(() => {
     if (!selected || (!selected.tracksMovement && !selected.needsLocation)) return;
     let cancelled = false;
-    if (selected.tracksMovement) {
-      Pedometer.requestPermissionsAsync().then((permission) => {
-        if (!cancelled) setStepAccess(permission.status === 'granted');
-      }).catch(() => { if (!cancelled) setStepAccess(false); });
-    }
-    if (selected.needsLocation) {
-      Location.requestForegroundPermissionsAsync().then((permission) => {
-        if (!cancelled) setLocationAccess(permission.status === 'granted');
-      }).catch(() => { if (!cancelled) setLocationAccess(false); });
-    }
+    // Android presents one runtime permission dialog at a time.
+    void (async () => {
+      if (selected.tracksMovement) {
+        const permission = await Pedometer.requestPermissionsAsync().catch(() => null);
+        if (!cancelled) setStepAccess(permission?.granted === true);
+      }
+      if (selected.needsLocation && !cancelled) {
+        const permission = await Location.requestForegroundPermissionsAsync().catch(() => null);
+        if (!cancelled) setLocationAccess(permission?.granted === true);
+      }
+    })();
     return () => { cancelled = true; };
   }, [selected?.type]);
 
@@ -171,13 +175,13 @@ export default function ActivityScreen({ history, today, onSave, activeTab, onTa
     const option = ACTIVITY_OPTIONS.find((item) => item.type === type);
     if (!option) return;
     Alert.alert(
-      `Start ${option.label.toLowerCase()}?`,
+      t("Start {activity}?", { activity: t(option.label).toLowerCase() }),
       option.needsLocation
-        ? 'With location access, saved routes sync privately to your account. Keep the app open while you move.'
-        : 'The timer will begin after you confirm.',
+        ? t("With location access, saved routes sync privately to your account. Keep the app open while you move.")
+        : t("The timer will begin after you confirm."),
       [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Start', onPress: () => {
+        { text: t("Cancel"), style: 'cancel' },
+        { text: t("Start"), onPress: () => {
           start(type);
           void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
         } },
@@ -202,12 +206,12 @@ export default function ActivityScreen({ history, today, onSave, activeTab, onTa
       const keepSession = () => setPaused(paused);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
       Alert.alert(
-        'Activity too short to save',
-        'You need at least 1 minute of active time. If you stop now, this activity will be discarded.',
+        t("Activity too short to save"),
+        t("You need at least 1 minute of active time. If you stop now, this activity will be discarded."),
         [
-          { text: paused ? 'Keep paused' : 'Continue', style: 'cancel', onPress: keepSession },
+          { text: paused ? t("Keep paused") : t("Continue"), style: 'cancel', onPress: keepSession },
           {
-            text: 'Discard activity',
+            text: t("Discard activity"),
             style: 'destructive',
             onPress: () => {
               route.current = [];
@@ -243,20 +247,20 @@ export default function ActivityScreen({ history, today, onSave, activeTab, onTa
       <SafeAreaView style={[activityStyles.safe, isDark && activityStyles.safeDark]}>
         <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
         <ScrollView contentContainerStyle={activityStyles.session}>
-          <Text style={[activityStyles.sessionTitle, isDark && activityStyles.textDark]}>{selected.label}</Text>
+          <Text style={[activityStyles.sessionTitle, isDark && activityStyles.textDark]}>{t(selected.label)}</Text>
           <Text style={[activityStyles.timer, isDark && activityStyles.accentDark]} numberOfLines={1} adjustsFontSizeToFit>{formatTime(seconds)}</Text>
           <WorkoutMotion type={selected.type} paused={paused} seconds={seconds} />
           {(selected.tracksMovement || selected.needsLocation) && <View style={[activityStyles.liveStats, isDark && activityStyles.surfaceDark, isDark ? metricShadows.dark : metricShadows.light]}>
-            {selected.tracksMovement && <View style={activityStyles.liveStat}><Text style={[activityStyles.liveLabel, isDark && activityStyles.secondaryDark]}>STEPS</Text><Text style={[activityStyles.liveValue, isDark && activityStyles.textDark]}>{stepAccess ? steps.toLocaleString() : '—'}</Text></View>}
-            <View style={activityStyles.liveStat}><Text style={[activityStyles.liveLabel, isDark && activityStyles.secondaryDark]}>DISTANCE</Text><Text style={[activityStyles.liveValue, isDark && activityStyles.textDark]}>{locationAccess ? distanceKm.toFixed(2) : '—'}<Text style={[activityStyles.liveUnit, isDark && activityStyles.secondaryDark]}> km</Text></Text></View>
-            <View style={activityStyles.liveStat}><Text style={[activityStyles.liveLabel, isDark && activityStyles.secondaryDark]}>SPEED</Text><Text style={[activityStyles.liveValue, isDark && activityStyles.textDark]}>{locationAccess ? speedKmh.toFixed(1) : '—'}<Text style={[activityStyles.liveUnit, isDark && activityStyles.secondaryDark]}> km/h</Text></Text></View>
+            {selected.tracksMovement && <View style={activityStyles.liveStat}><Text style={[activityStyles.liveLabel, isDark && activityStyles.secondaryDark]}>{t("STEPS")}</Text><Text style={[activityStyles.liveValue, isDark && activityStyles.textDark]}>{stepAccess ? steps.toLocaleString(locale) : '—'}</Text></View>}
+            <View style={activityStyles.liveStat}><Text style={[activityStyles.liveLabel, isDark && activityStyles.secondaryDark]}>{t("DISTANCE")}</Text><Text style={[activityStyles.liveValue, isDark && activityStyles.textDark]}>{locationAccess ? distanceKm.toFixed(2) : '—'}<Text style={[activityStyles.liveUnit, isDark && activityStyles.secondaryDark]}> {t("km")}</Text></Text></View>
+            <View style={activityStyles.liveStat}><Text style={[activityStyles.liveLabel, isDark && activityStyles.secondaryDark]}>{t("SPEED")}</Text><Text style={[activityStyles.liveValue, isDark && activityStyles.textDark]}>{locationAccess ? speedKmh.toFixed(1) : '—'}<Text style={[activityStyles.liveUnit, isDark && activityStyles.secondaryDark]}> {t("km/h")}</Text></Text></View>
           </View>}
-          {selected.needsLocation && !locationAccess && <Text style={[activityStyles.permissionHint, isDark && activityStyles.secondaryDark]}>Location permission is needed to measure distance and speed. The activity timer and step count still work without it.</Text>}
+          {selected.needsLocation && !locationAccess && <Text style={[activityStyles.permissionHint, isDark && activityStyles.secondaryDark]}>{t("Location permission is needed to measure distance and speed. The activity timer and step count still work without it.")}</Text>}
           <View style={activityStyles.controls}>
             <MotionPressable haptic="light" accessibilityRole="button" style={[activityStyles.pauseButton, isDark && activityStyles.pauseButtonDark]} onPress={togglePause}>
-              <Text style={[activityStyles.pauseText, isDark && activityStyles.textDark]}>{paused ? 'Resume' : 'Pause'}</Text>
+              <Text style={[activityStyles.pauseText, isDark && activityStyles.textDark]}>{paused ? t("Resume") : t("Pause")}</Text>
             </MotionPressable>
-            <MotionPressable style={activityStyles.stopButton} onPress={finish}><Text style={activityStyles.stopText}>Stop & save</Text></MotionPressable>
+            <MotionPressable style={activityStyles.stopButton} onPress={finish}><Text style={activityStyles.stopText}>{t("Stop & save")}</Text></MotionPressable>
           </View>
         </ScrollView>
       </SafeAreaView>
@@ -297,11 +301,12 @@ export default function ActivityScreen({ history, today, onSave, activeTab, onTa
 }
 
 function BackButton({ label, onPress }: { label: string; onPress: () => void }) {
+  const { t } = useLanguage();
   const { isDark } = useAppTheme();
   return (
-    <MotionPressable style={activityStyles.back} onPress={onPress} accessibilityRole="button" accessibilityLabel={`Back to ${label}`}>
+    <MotionPressable style={activityStyles.back} onPress={onPress} accessibilityRole="button" accessibilityLabel={t("Back to {screen}", { screen: t(label) })}>
       <Ionicons name="chevron-back" size={21} color={isDark ? darkColors.accent : '#315D46'} />
-      <Text style={[activityStyles.backText, isDark && activityStyles.accentDark]}>{label}</Text>
+      <Text style={[activityStyles.backText, isDark && activityStyles.accentDark]}>{t(label)}</Text>
     </MotionPressable>
   );
 }
@@ -311,24 +316,25 @@ function ActivityPicker({ history, onHistory, onStart }: {
   onHistory: () => void;
   onStart: (type: ActivityType) => void;
 }) {
+  const { t } = useLanguage();
   const { isDark } = useAppTheme();
   const { width, fontScale } = useWindowDimensions();
   const available = (Math.min(width, 900) - 44) / Math.max(1, fontScale);
-  const countLabel = history.length === 1 ? 'activity' : 'activities';
+  const countLabel = history.length === 1 ? t("activity") : t("activities");
   return (
     <ScrollView contentContainerStyle={[activityStyles.page, activityStyles.pageWide]}>
-      <Text style={[activityStyles.title, isDark && activityStyles.textDark]} accessibilityRole="header">Activity</Text>
+      <Text style={[activityStyles.title, isDark && activityStyles.textDark]} accessibilityRole="header">{t("Activity")}</Text>
       <MotionPressable
         motion="card"
         style={[activityStyles.monthCard, isDark ? metricShadows.dark : metricShadows.light]}
         accessibilityRole="button"
-        accessibilityLabel={`${history.length} ${countLabel} this month. View history`}
+        accessibilityLabel={t("{n} {label} this month. View history", { n: history.length, label: countLabel })}
         onPress={onHistory}
       >
         <View style={activityStyles.monthHeader}>
-          <Text style={activityStyles.monthLabel}>THIS MONTH</Text>
+          <Text style={activityStyles.monthLabel}>{t("THIS MONTH")}</Text>
           <View style={activityStyles.historyLink}>
-            <Text style={activityStyles.historyLinkText}>History</Text>
+            <Text style={activityStyles.historyLinkText}>{t("History")}</Text>
             <Ionicons name="chevron-forward" color="#CBF4D6" size={16} />
           </View>
         </View>
@@ -338,8 +344,8 @@ function ActivityPicker({ history, onHistory, onStart }: {
         </View>
       </MotionPressable>
       {groups.map(group => (
-        <View key={group.title}>
-          <Text accessibilityRole="header" style={[activityStyles.sectionTitle, isDark && activityStyles.textDark]}>{group.title}</Text>
+        <View key={t(group.title)}>
+          <Text accessibilityRole="header" style={[activityStyles.sectionTitle, isDark && activityStyles.textDark]}>{t(group.title)}</Text>
           <View style={activityStyles.options}>
             {group.types.map((type, index) => {
               const full = available < 294 || (group.types.length % 2 === 1 && index === group.types.length - 1);
@@ -350,7 +356,7 @@ function ActivityPicker({ history, onHistory, onStart }: {
                 <MotionPressable key={type} motion={size === activityStyles.full ? 'card' : 'tile'} accessibilityRole="button" onPress={() => onStart(type)}
                   style={[activityStyles.option, size, isDark && activityStyles.surfaceDark]}>
                   <ActivityIcon type={type} />
-                  <Text style={[activityStyles.optionLabel, isDark && activityStyles.textDark]}>{activityLabel(type)}</Text>
+                  <Text style={[activityStyles.optionLabel, isDark && activityStyles.textDark]}>{t(activityLabel(type))}</Text>
                 </MotionPressable>
               );
             })}
@@ -367,6 +373,7 @@ function History({ history, today, onBack, onSelect }: {
   onBack: () => void;
   onSelect: (record: ActivityRecord) => void;
 }) {
+  const { t, locale } = useLanguage();
   const { isDark } = useAppTheme();
   const { width, fontScale } = useWindowDimensions();
   const stackDuration = width / fontScale < 365;
@@ -380,21 +387,21 @@ function History({ history, today, onBack, onSelect }: {
     }
     return Array.from(byDate, ([key, data]) => ({
       key: String(key),
-      title: key === today.getDate() ? 'Today' : new Date(data[0].startedAt).toLocaleDateString(undefined, {
+      title: key === today.getDate() ? t("Today") : new Date(data[0].startedAt).toLocaleDateString(locale, {
         weekday: 'short', day: 'numeric', month: 'short',
       }),
       data,
     }));
-  }, [history, today]);
+  }, [history, today, locale, t]);
   return (
     <View style={[activityStyles.historyPage, activityStyles.pageWide]}>
-      <BackButton label="Activity" onPress={onBack} />
+      <BackButton label={t("Activity")} onPress={onBack} />
       <View style={[activityStyles.historyHeader, isDark && activityStyles.historyHeaderDark]}>
-        <Text accessibilityRole="header" style={[activityStyles.title, activityStyles.historyTitle, isDark && activityStyles.textDark]}>History</Text>
+        <Text accessibilityRole="header" style={[activityStyles.title, activityStyles.historyTitle, isDark && activityStyles.textDark]}>{t("History")}</Text>
         <View style={activityStyles.monthStamp}>
           <Ionicons name="calendar-outline" size={16} color={isDark ? darkColors.muted : '#526557'} accessible={false} />
           <Text style={[activityStyles.monthName, isDark && activityStyles.secondaryDark]}>
-            {today.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+            {today.toLocaleDateString(locale, { month: 'long', year: 'numeric' })}
           </Text>
         </View>
       </View>
@@ -407,7 +414,7 @@ function History({ history, today, onBack, onSelect }: {
           <View style={activityStyles.empty}>
             <Ionicons name="calendar-outline" size={32} color={isDark ? darkColors.accent : '#315D46'} />
             <Text style={[activityStyles.emptyText, isDark && activityStyles.secondaryDark]}>
-              No activities recorded this month.
+              {t("No activities recorded this month.")}
             </Text>
           </View>
         }
@@ -416,14 +423,14 @@ function History({ history, today, onBack, onSelect }: {
         )}
         renderItem={({ item }) => (
           <MotionPressable motion="card" style={[activityStyles.historyItem, isDark && activityStyles.surfaceDark]}
-            accessibilityRole="button" accessibilityHint="Opens activity summary" onPress={() => onSelect(item)}>
+            accessibilityRole="button" accessibilityHint={t("Opens activity summary")} onPress={() => onSelect(item)}>
             {item.route?.length ? <RouteThumbnail route={item.route} /> : <ActivityIcon type={item.type} />}
             <View style={[activityStyles.historyDetails, stackDuration && activityStyles.stackedDetails]}>
               <View style={!stackDuration && activityStyles.historyCopy}>
-                <Text style={[activityStyles.historyName, isDark && activityStyles.textDark]}>{activityLabel(item.type)}</Text>
+                <Text style={[activityStyles.historyName, isDark && activityStyles.textDark]}>{t(activityLabel(item.type))}</Text>
                 <Text style={[activityStyles.historyDate, isDark && activityStyles.secondaryDark]}>
-                  {new Date(item.startedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
-                  {item.distanceKm != null && ` · ${item.distanceKm.toFixed(2)} km`}
+                  {new Date(item.startedAt).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })}
+                  {item.distanceKm != null && ` · ${item.distanceKm.toFixed(2)} ${t("km")}`}
                 </Text>
               </View>
               <Text style={[activityStyles.duration, isDark && activityStyles.accentDark]}>{formatTime(item.durationSeconds)}</Text>
@@ -460,14 +467,15 @@ function ActivitySummary({ record, onHistory, origin }: {
   onHistory: () => void;
   origin?: 'History' | 'Calendar';
 }) {
+  const { t, locale } = useLanguage();
   const fromHistory = !!origin;
   const { isDark } = useAppTheme();
   const { width, fontScale } = useWindowDimensions();
   const summaryStats = [
-    { label: 'Duration', value: formatTime(record.durationSeconds), icon: 'time-outline' as const },
-    ...(record.steps === null ? [] : [{ label: 'Steps', value: record.steps.toLocaleString(), icon: 'footsteps-outline' as const }]),
-    ...(record.distanceKm === null ? [] : [{ label: 'Distance', value: `${record.distanceKm.toFixed(2)} km`, icon: 'navigate-outline' as const }]),
-    ...(record.averageSpeedKmh === null ? [] : [{ label: 'Average speed', value: `${record.averageSpeedKmh.toFixed(1)} km/h`, icon: 'speedometer-outline' as const }]),
+    { label: t("Duration"), value: formatTime(record.durationSeconds), icon: 'time-outline' as const },
+    ...(record.steps === null ? [] : [{ label: t("Steps"), value: record.steps.toLocaleString(locale), icon: 'footsteps-outline' as const }]),
+    ...(record.distanceKm === null ? [] : [{ label: t("Distance"), value: `${record.distanceKm.toFixed(2)} ${t("km")}`, icon: 'navigate-outline' as const }]),
+    ...(record.averageSpeedKmh === null ? [] : [{ label: t("Average speed"), value: `${record.averageSpeedKmh.toFixed(1)} ${t("km/h")}`, icon: 'speedometer-outline' as const }]),
   ];
   return (
     <ScrollView contentContainerStyle={[activityStyles.page, activityStyles.pageWide]}>
@@ -475,9 +483,9 @@ function ActivitySummary({ record, onHistory, origin }: {
         {fromHistory ? <ActivityIcon type={record.type} /> : (
           <View style={activityStyles.summaryCheck}><Ionicons name="checkmark" size={25} color="#FFFFFF" /></View>
         )}
-        <Text style={[activityStyles.summaryEyebrow, isDark && activityStyles.secondaryDark]}>{fromHistory ? 'ACTIVITY SUMMARY' : 'SESSION SAVED'}</Text>
-        <Text style={[activityStyles.summaryTitle, isDark && activityStyles.textDark]}>{activityLabel(record.type)}{!fromHistory && ' complete'}</Text>
-        <Text style={[activityStyles.summaryDate, isDark && activityStyles.secondaryDark]}>{new Date(record.startedAt).toLocaleString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</Text>
+        <Text style={[activityStyles.summaryEyebrow, isDark && activityStyles.secondaryDark]}>{fromHistory ? t("ACTIVITY SUMMARY") : t("SESSION SAVED")}</Text>
+        <Text style={[activityStyles.summaryTitle, isDark && activityStyles.textDark]}>{t(activityLabel(record.type))}{!fromHistory && ' ' + t("complete")}</Text>
+        <Text style={[activityStyles.summaryDate, isDark && activityStyles.secondaryDark]}>{new Date(record.startedAt).toLocaleString(locale, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })}</Text>
       </View>
       {!!record.route?.length && <RouteMap route={record.route} />}
       <View style={activityStyles.summaryGrid}>
@@ -492,8 +500,9 @@ function ActivitySummary({ record, onHistory, origin }: {
           <Text style={[activityStyles.summaryValue, isDark && activityStyles.textDark]}>{stat.value}</Text>
         </View>)}
       </View>
+      <WorkoutRecap key={record.id} record={record} />
       <MotionPressable style={activityStyles.summaryDone} onPress={onHistory} accessibilityRole="button">
-        <Text style={activityStyles.summaryDoneText}>{origin ? `Back to ${origin.toLowerCase()}` : 'View activity history'}</Text>
+        <Text style={activityStyles.summaryDoneText}>{origin ? t("Back to {screen}", { screen: t(origin).toLowerCase() }) : t("View activity history")}</Text>
       </MotionPressable>
     </ScrollView>
   );
